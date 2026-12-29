@@ -18,20 +18,28 @@ let gameState = {
 };
 let playersMap = {};
 
+function broadcastSync(target = io) {
+  target.emit('sync_state', { gameState, playersMap, serverNow: Date.now() });
+}
+
 io.on('connection', (socket) => {
-  socket.emit('sync_state', { gameState, playersMap });
+  broadcastSync(socket);
 
   socket.on('host_update_state', (newState) => {
     if (newState) {
+      const prevStart = gameState.questionStartTime;
       gameState = newState;
-      io.emit('sync_state', { gameState, playersMap });
+      if (gameState.status === 'question' && gameState.questionStartTime && gameState.questionStartTime !== prevStart) {
+        gameState.questionStartTime = Date.now();
+      }
+      broadcastSync();
     }
   });
 
   socket.on('host_reset', (freshState) => {
     playersMap = {};
     if (freshState) gameState = freshState;
-    io.emit('sync_state', { gameState, playersMap });
+    broadcastSync();
   });
 
   socket.on('join_player', (player) => {
@@ -44,13 +52,13 @@ io.on('connection', (socket) => {
       score: existing ? existing.score : (player.score || 0),
       answers: existing ? existing.answers : (player.answers || {})
     };
-    io.emit('sync_state', { gameState, playersMap });
+    broadcastSync();
   });
 
   socket.on('leave_player', (playerId) => {
     if (playerId && playersMap[playerId]) {
       delete playersMap[playerId];
-      io.emit('sync_state', { gameState, playersMap });
+      broadcastSync();
     }
   });
 
@@ -69,7 +77,7 @@ io.on('connection', (socket) => {
 
     player.answers[qIdx] = { choice: Number(choice), reactionMs: clampedMs, points, isCorrect };
     player.score = Object.values(player.answers).reduce((sum, a) => sum + (a.points || 0), 0);
-    io.emit('sync_state', { gameState, playersMap });
+    broadcastSync();
   });
 });
 

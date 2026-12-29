@@ -191,7 +191,7 @@
         </div>
       </div>
 
-      <!-- Sound Toggle, Connection Status & View Switcher -->
+      <!-- Sound Toggle, Connection Status & Role Pill -->
       <div class="flex items-center gap-2 sm:gap-3">
         <!-- Synthesized Web Audio Mute/Unmute Toggle -->
         <button onclick="toggleSound()" id="sound-toggle-btn" title="Toggle Audio Effects"
@@ -397,7 +397,7 @@
               Scan to Join Live Quiz
             </span>
             <span id="monitor-room-badge" class="px-3 py-1 rounded-full bg-emerald-500/15 border border-emerald-400/35 text-emerald-300 text-xs font-mono font-bold">
-              ROOM: —
+              SERVER LIVE
             </span>
           </div>
           <div class="bg-white p-4 rounded-2xl shadow-xl shadow-cyan-500/20 mb-5">
@@ -559,7 +559,7 @@
             </div>
             <div class="flex flex-wrap items-center gap-2">
               <span id="admin-room-pill" class="px-3.5 py-2 rounded-xl bg-emerald-500/15 border border-emerald-500/40 text-emerald-300 text-xs font-mono font-bold">
-                📡 Room: —
+                📡 Server: Render Live
               </span>
               <button onclick="openMonitorWindow()" class="px-3.5 py-2 rounded-xl bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-400/40 text-cyan-300 text-xs font-bold transition">
                 🖥️ Open Projector Monitor
@@ -731,55 +731,69 @@
     ];
 
     // -------------------------------------------------------------------------
-    // 2. CORE RUNTIME STATE
+    // 2. CORE RUNTIME STATE & SERVER CLOCK OFFSET SYNC
     // -------------------------------------------------------------------------
     let currentRole = 'player';
     let isAdminUnlocked = false;
     let myPlayerId = localStorage.getItem(STORAGE_KEY_PLAYER_ID) || null;
     let submittingAnswerLock = false;
+    let serverClockOffset = 0; // Server time minus local device time (fixes mobile clock skew)
+
+    function getServerNow() {
+      return Date.now() + serverClockOffset;
+    }
 
     let gameState = {
       status: 'lobby', // 'lobby' | 'question' | 'finished'
       currentQuestionIndex: 0,
       questionStartTime: null,
       forcedEndAt: null,
-      questions: [...DEFAULT_QUESTIONS]
+      questions: JSON.parse(JSON.stringify(DEFAULT_QUESTIONS))
     };
 
     let playersMap = {};
 
+    // Render-signature caches so interactive DOM buttons are NOT recreated every 100ms
+    let lastPlayerOptionsSignature = '';
+    let lastMonitorOptionsSignature = '';
+    let lastAudioCueKey = '';
+    let lastMonitorConfetti = false;
+    let qrCodeGenerated = false;
+
     // -------------------------------------------------------------------------
-    // 3. TOAST NOTIFICATIONS (REPLACES ALERT/CONFIRM)
+    // 3. TOAST NOTIFICATIONS (REPLACES alert/confirm)
     // -------------------------------------------------------------------------
     function showToast(message, type = 'info') {
       const container = document.getElementById('toast-container');
       if (!container) return;
-      const colors = {
-        success: 'border-emerald-400/50 bg-slate-900/95 text-emerald-300',
-        error: 'border-rose-400/50 bg-slate-900/95 text-rose-300',
-        warn: 'border-amber-400/50 bg-slate-900/95 text-amber-300',
-        info: 'border-cyan-400/50 bg-slate-900/95 text-cyan-300'
+      const styles = {
+        info: 'bg-slate-900/95 border-cyan-500/40 text-cyan-200',
+        success: 'bg-slate-900/95 border-emerald-500/50 text-emerald-200',
+        warn: 'bg-slate-900/95 border-amber-500/50 text-amber-200',
+        error: 'bg-slate-900/95 border-rose-500/50 text-rose-200'
       };
-      const toast = document.createElement('div');
-      toast.className = `pointer-events-auto px-4 py-3 rounded-xl border text-xs font-mono shadow-xl animate-slide-up ${colors[type] || colors.info}`;
-      toast.textContent = message;
-      container.appendChild(toast);
+      const el = document.createElement('div');
+      el.className = `pointer-events-auto px-4 py-3 rounded-xl border shadow-xl text-xs font-semibold backdrop-blur-md animate-slide-up ${styles[type] || styles.info}`;
+      el.textContent = message;
+      container.appendChild(el);
       setTimeout(() => {
-        toast.style.opacity = '0';
-        toast.style.transition = 'opacity 0.25s ease';
-        setTimeout(() => toast.remove(), 260);
-      }, 3000);
+        el.style.opacity = '0';
+        el.style.transition = 'opacity 0.25s ease';
+        setTimeout(() => el.remove(), 260);
+      }, 3200);
     }
 
     // -------------------------------------------------------------------------
-    // 4. SYNTHESIZED WEB AUDIO SOUND EFFECTS
+    // 4. WEB AUDIO SYNTHESIZER (ZERO EXTERNAL MP3s)
     // -------------------------------------------------------------------------
-    let audioCtx = null;
     let soundEnabled = localStorage.getItem(STORAGE_KEY_SOUND) !== 'false';
+    let audioCtx = null;
 
-    function getAudioCtx() {
-      if (!audioCtx && (window.AudioContext || window.webkitAudioContext)) {
-        audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    function ensureAudioCtx() {
+      if (!soundEnabled) return null;
+      if (!audioCtx) {
+        const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+        if (AudioContextClass) audioCtx = new AudioContextClass();
       }
       if (audioCtx && audioCtx.state === 'suspended') {
         audioCtx.resume().catch(() => {});
@@ -788,10 +802,10 @@
     }
 
     function updateSoundToggleUI() {
-      const iconEl = document.getElementById('sound-icon');
-      const labelEl = document.getElementById('sound-label');
-      if (iconEl) iconEl.textContent = soundEnabled ? '🔊' : '🔇';
-      if (labelEl) labelEl.textContent = soundEnabled ? 'SFX On' : 'Muted';
+      const icon = document.getElementById('sound-icon');
+      const label = document.getElementById('sound-label');
+      if (icon) icon.textContent = soundEnabled ? '🔊' : '🔇';
+      if (label) label.textContent = soundEnabled ? 'SFX On' : 'Muted';
     }
 
     window.toggleSound = function () {
@@ -799,69 +813,65 @@
       localStorage.setItem(STORAGE_KEY_SOUND, String(soundEnabled));
       updateSoundToggleUI();
       if (soundEnabled) {
-        getAudioCtx();
-        playSfxLockIn();
+        ensureAudioCtx();
+        playTone(660, 0.09, 'sine', 0.08);
       }
     };
 
-    function playTone(freq, duration = 0.12, type = 'sine', volume = 0.12) {
-      if (!soundEnabled) return;
+    function playTone(freq, duration = 0.12, type = 'sine', gainVal = 0.08, delay = 0) {
+      const ctx = ensureAudioCtx();
+      if (!ctx) return;
       try {
-        const ctx = getAudioCtx();
-        if (!ctx) return;
+        const now = ctx.currentTime + delay;
         const osc = ctx.createOscillator();
         const gain = ctx.createGain();
         osc.type = type;
-        osc.frequency.setValueAtTime(freq, ctx.currentTime);
-        gain.gain.setValueAtTime(volume, ctx.currentTime);
-        gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + duration);
+        osc.frequency.setValueAtTime(freq, now);
+        gain.gain.setValueAtTime(gainVal, now);
+        gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
         osc.connect(gain);
         gain.connect(ctx.destination);
-        osc.start();
-        osc.stop(ctx.currentTime + duration);
+        osc.start(now);
+        osc.stop(now + duration);
       } catch (_) {}
     }
 
     function playSfxUnlock() {
-      playTone(587.33, 0.1, 'triangle', 0.14);
-      setTimeout(() => playTone(880, 0.16, 'triangle', 0.16), 80);
+      playTone(523.25, 0.11, 'triangle', 0.10, 0);
+      playTone(659.25, 0.11, 'triangle', 0.10, 0.07);
+      playTone(783.99, 0.18, 'triangle', 0.11, 0.14);
     }
 
     function playSfxLockIn() {
-      playTone(740, 0.09, 'sine', 0.14);
+      playTone(880, 0.09, 'sine', 0.10, 0);
+      playTone(1174.66, 0.14, 'sine', 0.09, 0.06);
     }
 
-    function playSfxTick() {
-      playTone(520, 0.05, 'square', 0.06);
+    function playSfxTick(urgent = false) {
+      playTone(urgent ? 920 : 620, 0.05, 'sine', urgent ? 0.08 : 0.04, 0);
     }
 
-    function playSfxCorrect() {
-      playTone(523.25, 0.1, 'triangle', 0.15);
-      setTimeout(() => playTone(659.25, 0.1, 'triangle', 0.15), 90);
-      setTimeout(() => playTone(783.99, 0.22, 'triangle', 0.18), 180);
-    }
-
-    function playSfxWrong() {
-      playTone(240, 0.16, 'sawtooth', 0.1);
-      setTimeout(() => playTone(185, 0.22, 'sawtooth', 0.1), 130);
+    function playSfxRoundEnd() {
+      playTone(440, 0.16, 'triangle', 0.09, 0);
+      playTone(349.23, 0.24, 'triangle', 0.09, 0.12);
     }
 
     // -------------------------------------------------------------------------
-    // 5. NATIVE SOCKET.IO REAL-TIME SERVER ENGINE (PORT 443 HTTPS)
+    // 5. NATIVE SOCKET.IO REAL-TIME ENGINE (WITH LOCAL STORAGE FALLBACK)
     // -------------------------------------------------------------------------
     let socket = null;
-    let activeRoomCode = 'LIVE';
-    const broadcastChannel = ('BroadcastChannel' in window) ? new BroadcastChannel('ec_live_quiz_channel') : null;
+    let isSocketConnected = false;
+    const localChannel = ('BroadcastChannel' in window) ? new BroadcastChannel('ec_quiz_local_fallback') : null;
 
-    function setSyncBadge(state, label) {
+    function setSyncBadge(mode, text) {
       const dot = document.getElementById('sync-dot');
-      const text = document.getElementById('sync-text');
-      if (!dot || !text) return;
-      text.textContent = label;
-      if (state === 'live') {
+      const label = document.getElementById('sync-text');
+      if (!dot || !label) return;
+      label.textContent = text;
+      if (mode === 'live') {
         dot.className = 'w-2 h-2 rounded-full bg-emerald-400';
-      } else if (state === 'error') {
-        dot.className = 'w-2 h-2 rounded-full bg-rose-500';
+      } else if (mode === 'local') {
+        dot.className = 'w-2 h-2 rounded-full bg-cyan-400';
       } else {
         dot.className = 'w-2 h-2 rounded-full bg-amber-400 animate-pulse';
       }
@@ -871,259 +881,311 @@
       try {
         localStorage.setItem(STORAGE_KEY_STATE, JSON.stringify(gameState));
         localStorage.setItem(STORAGE_KEY_PLAYERS, JSON.stringify(playersMap));
+        if (localChannel) {
+          localChannel.postMessage({ gameState, playersMap });
+        }
       } catch (_) {}
     }
 
     function loadLocalSnapshot() {
       try {
-        const rawState = localStorage.getItem(STORAGE_KEY_STATE);
-        const rawPlayers = localStorage.getItem(STORAGE_KEY_PLAYERS);
-        if (rawState) {
-          const parsed = JSON.parse(rawState);
+        const s = localStorage.getItem(STORAGE_KEY_STATE);
+        const p = localStorage.getItem(STORAGE_KEY_PLAYERS);
+        if (s) {
+          const parsed = JSON.parse(s);
           if (parsed && Array.isArray(parsed.questions) && parsed.questions.length > 0) {
             gameState = parsed;
           }
         }
-        if (rawPlayers) {
-          playersMap = JSON.parse(rawPlayers) || {};
+        if (p) {
+          playersMap = JSON.parse(p) || {};
         }
       } catch (_) {}
     }
 
     function broadcastFullStateFromHost() {
       saveLocalSnapshot();
-      if (socket && socket.connected) {
+      if (socket && isSocketConnected) {
         socket.emit('host_update_state', gameState);
       }
-      if (broadcastChannel) {
-        broadcastChannel.postMessage({ type: 'SYNC_STATE', gameState, playersMap });
-      }
-      onStateUpdated();
+      renderAll();
     }
 
-    function sendActionToHost(actionPayload) {
-      if (socket && socket.connected) {
-        if (actionPayload.type === 'JOIN_PLAYER' && actionPayload.player) {
-          socket.emit('join_player', actionPayload.player);
-        } else if (actionPayload.type === 'LEAVE_PLAYER' && actionPayload.playerId) {
-          socket.emit('leave_player', actionPayload.playerId);
-        } else if (actionPayload.type === 'SUBMIT_ANSWER') {
-          socket.emit('submit_answer', actionPayload);
-        }
-      }
-      if (broadcastChannel) broadcastChannel.postMessage(actionPayload);
-    }
-
-    function initBackend() {
+    function initRealtimeTransport() {
       loadLocalSnapshot();
-      const roomPill = document.getElementById('admin-room-pill');
-      if (roomPill) roomPill.textContent = '📡 Server: LIVE';
 
-      if (typeof io !== 'undefined') {
-        setSyncBadge('connecting', 'Connecting Server...');
-        socket = io({ transports: ['websocket', 'polling'] });
+      if (typeof window.io === 'function') {
+        setSyncBadge('connecting', 'Connecting...');
+        socket = window.io({
+          transports: ['websocket', 'polling'],
+          reconnection: true,
+          reconnectionDelay: 1000
+        });
 
         socket.on('connect', () => {
-          setSyncBadge('live', 'Server Live');
-          if (currentRole === 'admin') {
-            socket.emit('host_update_state', gameState);
-          } else if (myPlayerId && playersMap[myPlayerId]) {
+          isSocketConnected = true;
+          setSyncBadge('live', 'Live Server');
+          // Re-register player automatically if already joined
+          if (myPlayerId && playersMap[myPlayerId]) {
             socket.emit('join_player', playersMap[myPlayerId]);
+          }
+          // If host is unlocked and server has empty questions, seed default questions
+          if (currentRole === 'admin' && isAdminUnlocked && gameState.questions.length > 0) {
+            socket.emit('host_update_state', gameState);
           }
         });
 
         socket.on('sync_state', (payload) => {
           if (!payload) return;
-          if (payload.gameState && Array.isArray(payload.gameState.questions) && payload.gameState.questions.length > 0) {
-            if (currentRole !== 'admin') {
-              gameState = payload.gameState;
-            }
+          if (typeof payload.serverNow === 'number') {
+            serverClockOffset = payload.serverNow - Date.now();
           }
-          if (payload.playersMap) {
-            const localMe = myPlayerId ? playersMap[myPlayerId] : null;
+          if (payload.gameState && Array.isArray(payload.gameState.questions) && payload.gameState.questions.length > 0) {
+            gameState = payload.gameState;
+          }
+          if (payload.playersMap && typeof payload.playersMap === 'object') {
             playersMap = payload.playersMap;
-            if (localMe && !playersMap[myPlayerId]) {
-              playersMap[myPlayerId] = localMe;
-              socket.emit('join_player', localMe);
-            }
           }
           saveLocalSnapshot();
-          onStateUpdated();
+          renderAll();
         });
 
         socket.on('disconnect', () => {
+          isSocketConnected = false;
           setSyncBadge('connecting', 'Reconnecting...');
+        });
+
+        socket.on('connect_error', () => {
+          isSocketConnected = false;
+          setSyncBadge('local', 'Local Preview');
         });
       } else {
         setSyncBadge('local', 'Local Preview');
       }
 
-      onStateUpdated();
-    }
-
-    // -------------------------------------------------------------------------
-    // 6. ROLE / VIEW NAVIGATION & QR CODE SETUP
-    // -------------------------------------------------------------------------
-    let qrGenerated = false;
-    let isStudentLockedDevice = false;
-
-    function buildStudentJoinUrl() {
-      const baseUrl = window.location.origin + window.location.pathname;
-      if (activeRoomCode) {
-        return `${baseUrl}?room=${encodeURIComponent(activeRoomCode)}`;
-      }
-      return baseUrl;
-    }
-
-    function buildMonitorUrl() {
-      const baseUrl = window.location.origin + window.location.pathname;
-      const roomPart = activeRoomCode ? `&room=${encodeURIComponent(activeRoomCode)}` : '';
-      return `${baseUrl}?role=monitor${roomPart}`;
-    }
-
-    window.openMonitorWindow = function () {
-      window.open(buildMonitorUrl(), '_blank');
-    };
-
-    window.copyMonitorLink = function () {
-      const monitorUrl = buildMonitorUrl();
-      const tempInput = document.createElement('input');
-      tempInput.value = monitorUrl;
-      document.body.appendChild(tempInput);
-      tempInput.select();
-      document.execCommand('copy');
-      document.body.removeChild(tempInput);
-      showToast('Projector Monitor URL copied!', 'success');
-    };
-
-    window.copyJoinLink = function () {
-      const joinUrl = buildStudentJoinUrl();
-      const tempInput = document.createElement('input');
-      tempInput.value = joinUrl;
-      document.body.appendChild(tempInput);
-      tempInput.select();
-      document.execCommand('copy');
-      document.body.removeChild(tempInput);
-      showToast('Student Join URL copied!', 'success');
-    };
-
-    window.switchRole = function (role) {
-      // Strictly lock student devices out of Monitor/Host views
-      if (isStudentLockedDevice && role !== 'player') {
-        role = 'player';
-      }
-
-      currentRole = role;
-      ['player', 'monitor', 'admin'].forEach((r) => {
-        const viewEl = document.getElementById(`view-${r}`);
-        if (viewEl) viewEl.classList.toggle('hidden', r !== role);
-      });
-
-      const rolePill = document.getElementById('active-role-pill');
-      if (rolePill) {
-        if (role === 'admin') {
-          rolePill.textContent = '🔐 HOST STATION';
-          rolePill.classList.remove('hidden');
-        } else if (role === 'monitor') {
-          rolePill.textContent = '🖥️ PROJECTOR MONITOR';
-          rolePill.classList.remove('hidden');
-        } else {
-          rolePill.classList.add('hidden');
-        }
-      }
-
-      if (role === 'monitor') {
-        ensureMonitorQRCode();
-      }
-      if (role === 'admin') {
-        refreshAdminPinGateUI();
-      }
-      onStateUpdated();
-    };
-
-    function ensureMonitorQRCode() {
-      const qrContainer = document.getElementById('monitor-qrcode');
-      const urlText = document.getElementById('monitor-join-url');
-      const roomBadge = document.getElementById('monitor-room-badge');
-      const joinUrl = buildStudentJoinUrl();
-
-      if (urlText) urlText.textContent = joinUrl;
-      if (roomBadge) roomBadge.textContent = `ROOM: ${activeRoomCode || 'LOCAL'}`;
-
-      if (!qrGenerated && qrContainer && typeof QRCode !== 'undefined') {
-        qrContainer.innerHTML = '';
-        new QRCode(qrContainer, {
-          text: joinUrl,
-          width: 220,
-          height: 220,
-          colorDark: '#050811',
-          colorLight: '#ffffff',
-          correctLevel: QRCode.CorrectLevel.M
-        });
-        qrGenerated = true;
+      if (localChannel) {
+        localChannel.onmessage = (ev) => {
+          if (isSocketConnected) return;
+          if (ev.data && ev.data.gameState) gameState = ev.data.gameState;
+          if (ev.data && ev.data.playersMap) playersMap = ev.data.playersMap;
+          renderAll();
+        };
       }
     }
 
     // -------------------------------------------------------------------------
-    // 7. TIMING & SCORING HELPERS (SPOILER-FREE DURING ACTIVE 30S)
+    // 6. ROUND TIMING & SCORING CALCULATIONS
     // -------------------------------------------------------------------------
     function getRoundTiming() {
       if (gameState.status !== 'question' || !gameState.questionStartTime) {
         return { phase: 'idle', elapsedMs: 0, remainingSec: 30, readRemainingSec: 5, isRoundOver: false };
       }
-      const now = Date.now();
+      const now = getServerNow();
       const effectiveNow = gameState.forcedEndAt ? Math.max(now, gameState.questionStartTime + TOTAL_QUESTION_MS) : now;
       const elapsedMs = Math.max(0, effectiveNow - gameState.questionStartTime);
 
       if (elapsedMs < READ_PHASE_MS) {
-        const readRem = Math.ceil((READ_PHASE_MS - elapsedMs) / 1000);
-        const totalRem = Math.ceil((TOTAL_QUESTION_MS - elapsedMs) / 1000);
-        return { phase: 'reading', elapsedMs, remainingSec: totalRem, readRemainingSec: readRem, isRoundOver: false };
+        return {
+          phase: 'reading',
+          elapsedMs,
+          remainingSec: Math.ceil((TOTAL_QUESTION_MS - elapsedMs) / 1000),
+          readRemainingSec: Math.ceil((READ_PHASE_MS - elapsedMs) / 1000),
+          isRoundOver: false
+        };
       }
       if (elapsedMs < TOTAL_QUESTION_MS) {
-        const totalRem = Math.ceil((TOTAL_QUESTION_MS - elapsedMs) / 1000);
-        return { phase: 'answering', elapsedMs, remainingSec: totalRem, readRemainingSec: 0, isRoundOver: false };
+        return {
+          phase: 'answering',
+          elapsedMs,
+          remainingSec: Math.ceil((TOTAL_QUESTION_MS - elapsedMs) / 1000),
+          readRemainingSec: 0,
+          isRoundOver: false
+        };
       }
-      return { phase: 'revealed', elapsedMs: TOTAL_QUESTION_MS, remainingSec: 0, readRemainingSec: 0, isRoundOver: true };
+      return {
+        phase: 'ended',
+        elapsedMs: TOTAL_QUESTION_MS,
+        remainingSec: 0,
+        readRemainingSec: 0,
+        isRoundOver: true
+      };
     }
 
-    // Excludes active question points until the 30s round ends so score doesn't spoil correctness
-    function getEffectivePlayerScore(player) {
-      if (!player) return 0;
-      const answers = player.answers || {};
-      const timing = getRoundTiming();
-      const activeQ = gameState.currentQuestionIndex;
-      const hideActiveRoundPoints = gameState.status === 'question' && !timing.isRoundOver;
-
-      return Object.entries(answers).reduce((total, [qIdxStr, ans]) => {
-        if (hideActiveRoundPoints && Number(qIdxStr) === Number(activeQ)) {
-          return total;
-        }
-        return total + (ans.points || 0);
+    // Spoiler-free score: hides current question's earned points until 30s round ends
+    function getEffectivePlayerScore(player, timing) {
+      if (!player || !player.answers) return 0;
+      const hideActiveQ = (gameState.status === 'question' && !timing.isRoundOver);
+      return Object.entries(player.answers).reduce((sum, [qKey, ans]) => {
+        if (hideActiveQ && Number(qKey) === Number(gameState.currentQuestionIndex)) return sum;
+        return sum + (ans.points || 0);
       }, 0);
     }
 
-    function getSortedLeaderboard() {
-      return Object.values(playersMap)
-        .map((p) => ({
-          ...p,
-          displayScore: getEffectivePlayerScore(p)
-        }))
-        .sort((a, b) => b.displayScore - a.displayScore || a.name.localeCompare(b.name));
+    function getSortedLeaderboard(timing) {
+      const list = Object.values(playersMap).map((p) => ({
+        ...p,
+        displayScore: getEffectivePlayerScore(p, timing)
+      }));
+      list.sort((a, b) => {
+        if (b.displayScore !== a.displayScore) return b.displayScore - a.displayScore;
+        const aTime = Object.values(a.answers || {}).reduce((s, x) => s + (x.isCorrect ? x.reactionMs : 999999), 0);
+        const bTime = Object.values(b.answers || {}).reduce((s, x) => s + (x.isCorrect ? x.reactionMs : 999999), 0);
+        return aTime - bTime;
+      });
+      return list;
     }
 
     // -------------------------------------------------------------------------
-    // 8. PARTICIPANT INTERACTIONS & RENDERING
+    // 7. URL ROLE ROUTING & CUSTOM ORGANIZER PIN
     // -------------------------------------------------------------------------
-    document.getElementById('join-form')?.addEventListener('submit', (e) => {
+    function detectInitialRole() {
+      const params = new URLSearchParams(window.location.search);
+      const roleParam = (params.get('role') || '').toLowerCase();
+      if (roleParam === 'host' || roleParam === 'admin') {
+        currentRole = 'admin';
+      } else if (roleParam === 'monitor' || roleParam === 'projector') {
+        currentRole = 'monitor';
+      } else {
+        currentRole = 'player';
+      }
+      applyRoleVisibility();
+    }
+
+    function applyRoleVisibility() {
+      document.getElementById('view-player').classList.toggle('hidden', currentRole !== 'player');
+      document.getElementById('view-monitor').classList.toggle('hidden', currentRole !== 'monitor');
+      document.getElementById('view-admin').classList.toggle('hidden', currentRole !== 'admin');
+
+      const rolePill = document.getElementById('active-role-pill');
+      if (currentRole === 'admin') {
+        rolePill.textContent = 'HOST CONTROL';
+        rolePill.classList.remove('hidden');
+        setupAdminPinGateUI();
+      } else if (currentRole === 'monitor') {
+        rolePill.textContent = 'PROJECTOR VIEW';
+        rolePill.classList.remove('hidden');
+        generateMonitorQRCode();
+      } else {
+        rolePill.classList.add('hidden');
+      }
+    }
+
+    function setupAdminPinGateUI() {
+      const savedPin = localStorage.getItem(STORAGE_KEY_ADMIN_PIN);
+      const title = document.getElementById('admin-gate-title');
+      const subtitle = document.getElementById('admin-gate-subtitle');
+      const btn = document.getElementById('admin-pin-submit-btn');
+
+      if (!savedPin) {
+        title.textContent = 'Create Organizer Host PIN';
+        subtitle.textContent = 'Choose a private PIN (min 4 characters) to protect this Host station.';
+        btn.textContent = 'SET PIN & UNLOCK HOST';
+      } else {
+        title.textContent = 'Host Control Access';
+        subtitle.textContent = 'Enter your private organizer PIN to unlock live quiz controls.';
+        btn.textContent = 'UNLOCK HOST CONTROLS';
+      }
+    }
+
+    document.getElementById('admin-pin-form').addEventListener('submit', (e) => {
       e.preventDefault();
-      getAudioCtx();
+      ensureAudioCtx();
+      const entered = document.getElementById('admin-pin-input').value.trim();
+      if (entered.length < 4) {
+        showToast('PIN must be at least 4 characters.', 'warn');
+        return;
+      }
+      const savedPin = localStorage.getItem(STORAGE_KEY_ADMIN_PIN);
+      if (!savedPin) {
+        localStorage.setItem(STORAGE_KEY_ADMIN_PIN, entered);
+        isAdminUnlocked = true;
+        showToast('Private Host PIN set & unlocked!', 'success');
+      } else if (entered === savedPin) {
+        isAdminUnlocked = true;
+        showToast('Host Station Unlocked!', 'success');
+      } else {
+        showToast('Incorrect Host PIN.', 'error');
+        return;
+      }
+      document.getElementById('admin-pin-gate').classList.add('hidden');
+      document.getElementById('admin-dashboard').classList.remove('hidden');
+      if (socket && isSocketConnected && gameState.questions.length > 0) {
+        socket.emit('host_update_state', gameState);
+      }
+      renderAll();
+    });
+
+    // -------------------------------------------------------------------------
+    // 8. QR CODE & LINK HELPERS
+    // -------------------------------------------------------------------------
+    function getStudentJoinUrl() {
+      return `${window.location.origin}${window.location.pathname}`;
+    }
+
+    function getMonitorUrl() {
+      return `${window.location.origin}${window.location.pathname}?role=monitor`;
+    }
+
+    function generateMonitorQRCode() {
+      const container = document.getElementById('monitor-qrcode');
+      const urlText = document.getElementById('monitor-join-url');
+      const joinUrl = getStudentJoinUrl();
+      if (urlText) urlText.textContent = joinUrl;
+      if (!container || qrCodeGenerated) return;
+      container.innerHTML = '';
+      if (typeof window.QRCode === 'function') {
+        new window.QRCode(container, {
+          text: joinUrl,
+          width: 220,
+          height: 220,
+          colorDark: '#050811',
+          colorLight: '#FFFFFF',
+          correctLevel: window.QRCode.CorrectLevel.M
+        });
+        qrCodeGenerated = true;
+      }
+    }
+
+    function copyTextFallback(text, successMsg) {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      try {
+        document.execCommand('copy');
+        showToast(successMsg, 'success');
+      } catch (_) {
+        showToast('Copy failed — please copy URL manually.', 'warn');
+      }
+      ta.remove();
+    }
+
+    window.copyJoinLink = function () {
+      copyTextFallback(getStudentJoinUrl(), 'Student Join Link copied!');
+    };
+
+    window.copyMonitorLink = function () {
+      copyTextFallback(getMonitorUrl(), 'Projector Monitor URL copied!');
+    };
+
+    window.openMonitorWindow = function () {
+      window.open(getMonitorUrl(), '_blank');
+    };
+
+    // -------------------------------------------------------------------------
+    // 9. PLAYER REGISTRATION, ANSWER SUBMISSION & LEAVE SESSION
+    // -------------------------------------------------------------------------
+    document.getElementById('join-form').addEventListener('submit', (e) => {
+      e.preventDefault();
+      ensureAudioCtx();
       const name = document.getElementById('input-player-name').value.trim();
-      const roll = document.getElementById('input-player-roll').value.trim().toUpperCase();
+      const roll = document.getElementById('input-player-roll').value.trim();
       if (!name || !roll) return;
 
       if (!myPlayerId) {
-        myPlayerId = 'p_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 6);
+        myPlayerId = 'p_' + Math.random().toString(36).slice(2, 10) + '_' + Date.now().toString(36);
         localStorage.setItem(STORAGE_KEY_PLAYER_ID, myPlayerId);
       }
 
@@ -1136,582 +1198,91 @@
       };
       playersMap[myPlayerId] = playerObj;
       saveLocalSnapshot();
-      sendActionToHost({ type: 'JOIN_PLAYER', player: playerObj });
+
+      if (socket && isSocketConnected) {
+        socket.emit('join_player', playerObj);
+      }
+
       playSfxLockIn();
       showToast(`Welcome, ${name}!`, 'success');
-      onStateUpdated();
+      renderAll();
     });
 
     window.leavePlayerSession = function () {
-      if (myPlayerId) {
-        sendActionToHost({ type: 'LEAVE_PLAYER', playerId: myPlayerId });
-        delete playersMap[myPlayerId];
+      const oldId = myPlayerId;
+      if (oldId && playersMap[oldId]) {
+        delete playersMap[oldId];
       }
       myPlayerId = null;
       localStorage.removeItem(STORAGE_KEY_PLAYER_ID);
       saveLocalSnapshot();
-      showToast('Session cleared. Enter your details to re-join.', 'info');
-      onStateUpdated();
+      if (oldId && socket && isSocketConnected) {
+        socket.emit('leave_player', oldId);
+      }
+      lastPlayerOptionsSignature = '';
+      renderAll();
+      showToast('You left the lobby. Enter a new name anytime.', 'info');
     };
 
-    function submitPlayerChoice(choiceIdx) {
+    function handlePlayerSelectOption(choiceIndex) {
       if (submittingAnswerLock) return;
       const timing = getRoundTiming();
       if (gameState.status !== 'question' || timing.phase !== 'answering') return;
 
-      const qIdx = gameState.currentQuestionIndex;
       const me = playersMap[myPlayerId];
       if (!me) return;
+      const qIdx = gameState.currentQuestionIndex;
       if (me.answers && me.answers[qIdx]) return;
 
-      submittingAnswerLock = true;
-      const reactionMs = Math.max(50, Math.min(ANSWER_PHASE_MS, timing.elapsedMs - READ_PHASE_MS));
       const question = gameState.questions[qIdx];
-      const isCorrect = Number(choiceIdx) === Number(question.correctIndex);
-      const points = isCorrect ? Math.round(1000 * (1 - reactionMs / (2 * ANSWER_PHASE_MS))) : 0;
+      if (!question) return;
+
+      submittingAnswerLock = true;
+      ensureAudioCtx();
+      playSfxLockIn();
+
+      const reactionMs = Math.max(0, Math.min(ANSWER_PHASE_MS, timing.elapsedMs - READ_PHASE_MS));
+      const isCorrect = Number(choiceIndex) === Number(question.correctIndex);
+      const points = isCorrect
+        ? Math.round(1000 * (1 - reactionMs / (2 * ANSWER_PHASE_MS)))
+        : 0;
 
       if (!me.answers) me.answers = {};
-      me.answers[qIdx] = { choice: Number(choiceIdx), reactionMs, points, isCorrect };
+      me.answers[qIdx] = {
+        choice: Number(choiceIndex),
+        reactionMs,
+        points,
+        isCorrect
+      };
       me.score = Object.values(me.answers).reduce((sum, a) => sum + (a.points || 0), 0);
-
       saveLocalSnapshot();
-      playSfxLockIn();
-      sendActionToHost({
-        type: 'SUBMIT_ANSWER',
-        playerId: myPlayerId,
-        qIdx,
-        choice: Number(choiceIdx),
-        reactionMs
-      });
 
-      lastRenderedPlayerOptionKey = '';
-      onStateUpdated();
-      setTimeout(() => { submittingAnswerLock = false; }, 250);
-    }
-
-    let lastRenderedPlayerOptionKey = '';
-    let lastCelebratedRoundKey = '';
-    let lastUnlockedFlashKey = '';
-    let lastTickSecond = -1;
-
-    function renderPlayerView() {
-      const joinCard = document.getElementById('player-join-card');
-      const arena = document.getElementById('player-arena');
-      const me = myPlayerId ? playersMap[myPlayerId] : null;
-
-      if (!me) {
-        joinCard.classList.remove('hidden');
-        arena.classList.add('hidden');
-        return;
+      if (socket && isSocketConnected) {
+        socket.emit('submit_answer', {
+          playerId: myPlayerId,
+          qIdx,
+          choice: Number(choiceIndex),
+          reactionMs
+        });
       }
 
-      joinCard.classList.add('hidden');
-      arena.classList.remove('hidden');
-
-      const leaderboard = getSortedLeaderboard();
-      const myRankIndex = leaderboard.findIndex((p) => p.id === myPlayerId);
-      const myRank = myRankIndex >= 0 ? `#${myRankIndex + 1}` : '#—';
-      const myDisplayScore = getEffectivePlayerScore(me);
-
-      document.getElementById('player-badge-name').textContent = me.name;
-      document.getElementById('player-badge-roll').textContent = me.roll;
-      document.getElementById('player-badge-rank').textContent = myRank;
-      document.getElementById('player-badge-score').textContent = myDisplayScore;
-
-      const lobbyScreen = document.getElementById('player-state-lobby');
-      const questionScreen = document.getElementById('player-state-question');
-      const finishedScreen = document.getElementById('player-state-finished');
-
-      lobbyScreen.classList.toggle('hidden', gameState.status !== 'lobby');
-      questionScreen.classList.toggle('hidden', gameState.status !== 'question');
-      finishedScreen.classList.toggle('hidden', gameState.status !== 'finished');
-
-      if (gameState.status === 'lobby') {
-        const count = Object.keys(playersMap).length;
-        document.getElementById('player-lobby-count').textContent = `${count} participant${count === 1 ? '' : 's'} connected`;
-        lastRenderedPlayerOptionKey = '';
-        return;
-      }
-
-      if (gameState.status === 'finished') {
-        document.getElementById('player-final-rank').textContent = myRank;
-        document.getElementById('player-final-score').textContent = `${me.score || 0} Points`;
-        return;
-      }
-
-      // Active Question Rendering
-      const qIdx = gameState.currentQuestionIndex;
-      const question = gameState.questions[qIdx] || DEFAULT_QUESTIONS[0];
-      const timing = getRoundTiming();
-      const myAnswer = me.answers ? me.answers[qIdx] : null;
-
-      document.getElementById('player-q-number').textContent = `QUESTION ${qIdx + 1} OF ${gameState.questions.length}`;
-      document.getElementById('player-q-category').textContent = question.category || 'ELECTRONICS';
-      document.getElementById('player-q-text').textContent = question.text;
-
-      // Update Circular SVG Countdown Ring
-      const ringEl = document.getElementById('player-timer-ring');
-      const ringSecEl = document.getElementById('player-ring-sec');
-      const ringWrapper = document.getElementById('player-ring-wrapper');
-      const circumference = 169.65;
-      const fraction = Math.max(0, Math.min(1, (TOTAL_QUESTION_MS - timing.elapsedMs) / TOTAL_QUESTION_MS));
-      if (ringEl) {
-        ringEl.style.strokeDashoffset = String(circumference * (1 - fraction));
-        if (timing.phase === 'reading') {
-          ringEl.style.stroke = '#06B6D4';
-        } else if (timing.remainingSec <= 5 && !timing.isRoundOver) {
-          ringEl.style.stroke = '#F43F5E';
-        } else if (timing.remainingSec <= 12 && !timing.isRoundOver) {
-          ringEl.style.stroke = '#F59E0B';
-        } else {
-          ringEl.style.stroke = '#10B981';
-        }
-      }
-      if (ringSecEl) ringSecEl.textContent = timing.remainingSec;
-      if (ringWrapper) {
-        ringWrapper.classList.toggle('urgent-pulse', timing.phase === 'answering' && timing.remainingSec <= 5);
-      }
-
-      if (timing.phase === 'answering' && timing.remainingSec <= 5 && timing.remainingSec > 0 && lastTickSecond !== timing.remainingSec) {
-        lastTickSecond = timing.remainingSec;
-        if (!myAnswer) playSfxTick();
-      }
-
-      const phaseBadge = document.getElementById('player-phase-badge');
-      const phaseText = document.getElementById('player-phase-text');
-      const bonusHint = document.getElementById('player-bonus-hint');
-      const readLock = document.getElementById('player-read-lock');
-      const optionsGrid = document.getElementById('player-options-grid');
-      const lockedBanner = document.getElementById('player-locked-banner');
-      const roundResult = document.getElementById('player-round-result');
-      const unlockFlash = document.getElementById('player-unlock-flash');
-
-      if (timing.phase === 'reading') {
-        phaseText.textContent = 'READ QUESTION';
-        phaseBadge.className = 'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-cyan-500/15 border border-cyan-400/30 text-cyan-300 text-xs font-mono font-bold';
-        bonusHint.textContent = `Options unlock in ${timing.readRemainingSec}s...`;
-        document.getElementById('player-read-countdown').textContent = timing.readRemainingSec;
-
-        readLock.classList.remove('hidden');
-        optionsGrid.classList.add('hidden');
-        optionsGrid.classList.remove('grid');
-        lockedBanner.classList.add('hidden');
-        roundResult.classList.add('hidden');
-        unlockFlash.classList.add('hidden');
-        lastRenderedPlayerOptionKey = '';
-      } else {
-        // Answering (5s - 30s) or Revealed (30s+)
-        readLock.classList.add('hidden');
-        optionsGrid.classList.remove('hidden');
-        optionsGrid.classList.add('grid');
-
-        const flashKey = `${qIdx}_unlocked`;
-        if (timing.phase === 'answering' && lastUnlockedFlashKey !== flashKey) {
-          lastUnlockedFlashKey = flashKey;
-          playSfxUnlock();
-          unlockFlash.classList.remove('hidden');
-          unlockFlash.classList.add('animate-unlock-flash');
-          setTimeout(() => unlockFlash.classList.add('hidden'), 1700);
-        }
-
-        if (timing.isRoundOver) {
-          phaseText.textContent = 'ROUND COMPLETE';
-          phaseBadge.className = 'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-amber-500/15 border border-amber-400/30 text-amber-300 text-xs font-mono font-bold';
-          bonusHint.textContent = 'Check your round points below!';
-        } else if (myAnswer) {
-          phaseText.textContent = 'ANSWER LOCKED';
-          phaseBadge.className = 'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-cyan-500/15 border border-cyan-400/30 text-cyan-300 text-xs font-mono font-bold';
-          bonusHint.textContent = 'Results reveal when 30s timer ends';
-        } else {
-          phaseText.textContent = 'TAP FASTEST!';
-          phaseBadge.className = 'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-emerald-500/15 border border-emerald-400/30 text-emerald-300 text-xs font-mono font-bold';
-          const livePotential = Math.round(1000 * (1 - (timing.elapsedMs - READ_PHASE_MS) / (2 * ANSWER_PHASE_MS)));
-          bonusHint.textContent = `Current speed bonus: ~${Math.max(500, livePotential)} pts`;
-        }
-
-        // Render option buttons ONLY when state key changes (prevents 100ms loop from swallowing taps)
-        const stateKey = `${qIdx}_${timing.isRoundOver ? 'rev' : 'act'}_${myAnswer ? myAnswer.choice : 'none'}`;
-        if (lastRenderedPlayerOptionKey !== stateKey) {
-          lastRenderedPlayerOptionKey = stateKey;
-          optionsGrid.innerHTML = '';
-          const labels = ['A', 'B', 'C', 'D'];
-
-          question.options.forEach((optText, idx) => {
-            const btn = document.createElement('button');
-            btn.type = 'button';
-            const isSelected = myAnswer && Number(myAnswer.choice) === idx;
-            const isCorrectOpt = Number(question.correctIndex) === idx;
-
-            let btnStyle = 'bg-slate-900/90 hover:bg-slate-800/95 border-slate-700/90 text-white';
-            let badgeStyle = 'bg-slate-800 text-cyan-300 border-slate-700';
-            let statusTag = '';
-
-            if (timing.isRoundOver) {
-              if (isCorrectOpt) {
-                btnStyle = 'bg-emerald-500/20 border-emerald-400 text-emerald-100 shadow-lg shadow-emerald-500/15';
-                badgeStyle = 'bg-emerald-500 text-slate-950 border-emerald-400';
-                statusTag = '<span class="text-xs font-mono font-bold text-emerald-300">✓ CORRECT</span>';
-              } else if (isSelected) {
-                btnStyle = 'bg-rose-500/20 border-rose-400 text-rose-100';
-                badgeStyle = 'bg-rose-500 text-white border-rose-400';
-                statusTag = '<span class="text-xs font-mono font-bold text-rose-300">✕ YOUR PICK</span>';
-              } else {
-                btnStyle = 'bg-slate-950/60 border-slate-800/70 text-slate-500 opacity-70';
-              }
-            } else if (myAnswer) {
-              // Neutral locked-in highlight during active 25s (no spoiler colors!)
-              if (isSelected) {
-                btnStyle = 'bg-cyan-500/20 border-cyan-400 text-cyan-100 shadow-lg shadow-cyan-500/20';
-                badgeStyle = 'bg-cyan-400 text-slate-950 border-cyan-300';
-                statusTag = '<span class="text-xs font-mono font-bold text-cyan-300">🔒 LOCKED</span>';
-              } else {
-                btnStyle = 'bg-slate-950/60 border-slate-800/70 text-slate-500 opacity-65';
-              }
-            } else {
-              btnStyle += ' animate-option-unlock active:scale-[0.98]';
-            }
-
-            btn.className = `option-btn w-full p-4 rounded-2xl border-2 flex items-center justify-between gap-3 text-left transition-all ${btnStyle}`;
-            if (!timing.isRoundOver && !myAnswer) {
-              btn.style.animationDelay = `${idx * 45}ms`;
-              btn.addEventListener('pointerdown', (ev) => {
-                ev.preventDefault();
-                submitPlayerChoice(idx);
-              });
-              btn.addEventListener('click', () => submitPlayerChoice(idx));
-            } else {
-              btn.disabled = true;
-            }
-
-            btn.innerHTML = `
-              <div class="flex items-center gap-3.5 min-w-0">
-                <span class="w-9 h-9 rounded-xl border font-mono font-extrabold text-sm flex items-center justify-center shrink-0 ${badgeStyle}">
-                  ${labels[idx]}
-                </span>
-                <span class="font-semibold text-sm sm:text-base leading-snug break-words">${escapeHtml(optText)}</span>
-              </div>
-              ${statusTag}
-            `;
-            optionsGrid.appendChild(btn);
-          });
-        }
-
-        // Neutral Locked Banner vs Round Reveal Card
-        if (!timing.isRoundOver && myAnswer) {
-          lockedBanner.classList.remove('hidden');
-          document.getElementById('player-locked-time').textContent =
-            `Locked in at ${(myAnswer.reactionMs / 1000).toFixed(2)}s • Results reveal when timer ends`;
-          roundResult.classList.add('hidden');
-        } else if (timing.isRoundOver) {
-          lockedBanner.classList.add('hidden');
-          roundResult.classList.remove('hidden');
-          const resIcon = document.getElementById('player-result-icon');
-          const resTitle = document.getElementById('player-result-title');
-          const resDetail = document.getElementById('player-result-detail');
-
-          const roundKey = `${qIdx}_revealed`;
-          if (myAnswer && myAnswer.isCorrect) {
-            roundResult.className = 'rounded-2xl p-5 border border-emerald-400/45 bg-emerald-500/15 text-center animate-slide-up';
-            resIcon.textContent = '⚡';
-            resTitle.textContent = 'Spot On!';
-            resTitle.className = 'text-xl font-extrabold text-emerald-300';
-            resDetail.textContent = `+${myAnswer.points} pts • Reaction: ${(myAnswer.reactionMs / 1000).toFixed(2)}s`;
-            if (lastCelebratedRoundKey !== roundKey) {
-              lastCelebratedRoundKey = roundKey;
-              playSfxCorrect();
-              if (typeof confetti === 'function') {
-                confetti({ particleCount: 45, spread: 60, origin: { y: 0.7 } });
-              }
-            }
-          } else if (myAnswer) {
-            roundResult.className = 'rounded-2xl p-5 border border-rose-400/45 bg-rose-500/15 text-center animate-slide-up';
-            resIcon.textContent = '❌';
-            resTitle.textContent = 'Incorrect!';
-            resTitle.className = 'text-xl font-extrabold text-rose-300';
-            resDetail.textContent = `0 pts • Correct option was ${['A', 'B', 'C', 'D'][question.correctIndex]}`;
-            if (lastCelebratedRoundKey !== roundKey) {
-              lastCelebratedRoundKey = roundKey;
-              playSfxWrong();
-            }
-          } else {
-            roundResult.className = 'rounded-2xl p-5 border border-amber-400/45 bg-amber-500/15 text-center animate-slide-up';
-            resIcon.textContent = '⏱️';
-            resTitle.textContent = "Time's Up!";
-            resTitle.className = 'text-xl font-extrabold text-amber-300';
-            resDetail.textContent = `0 pts • Correct option was ${['A', 'B', 'C', 'D'][question.correctIndex]}`;
-            if (lastCelebratedRoundKey !== roundKey) {
-              lastCelebratedRoundKey = roundKey;
-              playSfxWrong();
-            }
-          }
-        } else {
-          lockedBanner.classList.add('hidden');
-          roundResult.classList.add('hidden');
-        }
-      }
+      lastPlayerOptionsSignature = '';
+      renderAll();
+      setTimeout(() => { submittingAnswerLock = false; }, 150);
     }
 
     // -------------------------------------------------------------------------
-    // 9. MONITOR (PROJECTOR) & HOST (ADMIN) RENDERING & CONTROLS
+    // 10. HOST / ADMIN STAGE ACTIONS
     // -------------------------------------------------------------------------
-    let lastMonitorConfetti = false;
-
-    function renderMonitorView() {
-      const lobbyEl = document.getElementById('monitor-lobby');
-      const activeEl = document.getElementById('monitor-active');
-      const podiumEl = document.getElementById('monitor-podium');
-
-      lobbyEl.classList.toggle('hidden', gameState.status !== 'lobby');
-      activeEl.classList.toggle('hidden', gameState.status !== 'question');
-      activeEl.classList.toggle('grid', gameState.status === 'question');
-      podiumEl.classList.toggle('hidden', gameState.status !== 'finished');
-
-      const leaderboard = getSortedLeaderboard();
-
-      if (gameState.status === 'lobby') {
-        ensureMonitorQRCode();
-        document.getElementById('monitor-player-count').textContent = leaderboard.length;
-        const grid = document.getElementById('monitor-player-grid');
-        if (leaderboard.length === 0) {
-          grid.innerHTML = `<div class="col-span-full text-center py-12 text-slate-500 font-mono text-sm">Waiting for students to scan the QR code...</div>`;
-        } else {
-          grid.innerHTML = leaderboard.map((p) => `
-            <div class="p-3 rounded-xl bg-slate-900/90 border border-cyan-500/25 flex items-center gap-2.5 animate-slide-up">
-              <span class="w-2.5 h-2.5 rounded-full bg-emerald-400 shrink-0"></span>
-              <div class="min-w-0">
-                <p class="font-bold text-white text-sm truncate">${escapeHtml(p.name)}</p>
-                <p class="text-[11px] font-mono text-slate-400 truncate">${escapeHtml(p.roll)}</p>
-              </div>
-            </div>
-          `).join('');
-        }
-        return;
-      }
-
-      if (gameState.status === 'question') {
-        const qIdx = gameState.currentQuestionIndex;
-        const question = gameState.questions[qIdx] || DEFAULT_QUESTIONS[0];
-        const timing = getRoundTiming();
-
-        document.getElementById('monitor-q-badge').textContent = `QUESTION ${qIdx + 1} / ${gameState.questions.length}`;
-        document.getElementById('monitor-q-category').textContent = question.category || 'ELECTRONICS';
-        document.getElementById('monitor-q-text').textContent = question.text;
-
-        const answeredCount = Object.values(playersMap).filter((p) => p.answers && p.answers[qIdx]).length;
-        document.getElementById('monitor-answered-pill').textContent = `${answeredCount} / ${leaderboard.length} Answered`;
-
-        // Circular Ring on Monitor
-        const ringEl = document.getElementById('monitor-timer-ring');
-        const timerPill = document.getElementById('monitor-timer-pill');
-        const circumference = 213.63;
-        const fraction = Math.max(0, Math.min(1, (TOTAL_QUESTION_MS - timing.elapsedMs) / TOTAL_QUESTION_MS));
-        if (ringEl) {
-          ringEl.style.strokeDashoffset = String(circumference * (1 - fraction));
-          ringEl.style.stroke = timing.phase === 'reading' ? '#06B6D4' : (timing.remainingSec <= 5 && !timing.isRoundOver ? '#F43F5E' : '#10B981');
-        }
-        if (timerPill) timerPill.textContent = timing.remainingSec;
-
-        const readNotice = document.getElementById('monitor-read-notice');
-        const optGrid = document.getElementById('monitor-options-grid');
-        const fastestBanner = document.getElementById('monitor-fastest-banner');
-
-        if (timing.phase === 'reading') {
-          readNotice.classList.remove('hidden');
-          document.getElementById('monitor-read-sec').textContent = timing.readRemainingSec;
-          optGrid.classList.add('hidden');
-          optGrid.classList.remove('grid');
-          fastestBanner.classList.add('hidden');
-        } else {
-          readNotice.classList.add('hidden');
-          optGrid.classList.remove('hidden');
-          optGrid.classList.add('grid');
-          const labels = ['A', 'B', 'C', 'D'];
-          optGrid.innerHTML = question.options.map((opt, idx) => {
-            const isCorrect = timing.isRoundOver && Number(question.correctIndex) === idx;
-            const style = isCorrect
-              ? 'bg-emerald-500/25 border-emerald-400 text-white shadow-lg shadow-emerald-500/20'
-              : 'bg-slate-900/90 border-slate-700/80 text-slate-200';
-            const badge = isCorrect ? 'bg-emerald-400 text-slate-950' : 'bg-slate-800 text-cyan-300';
-            return `
-              <div class="p-4 rounded-2xl border-2 flex items-center gap-3 ${style}">
-                <span class="w-9 h-9 rounded-xl font-mono font-black text-sm flex items-center justify-center shrink-0 ${badge}">${labels[idx]}</span>
-                <span class="font-bold text-base leading-snug">${escapeHtml(opt)}</span>
-              </div>
-            `;
-          }).join('');
-
-          if (timing.isRoundOver) {
-            const fastestCorrect = Object.values(playersMap)
-              .filter((p) => p.answers && p.answers[qIdx] && p.answers[qIdx].isCorrect)
-              .sort((a, b) => a.answers[qIdx].reactionMs - b.answers[qIdx].reactionMs)[0];
-
-            fastestBanner.classList.remove('hidden');
-            if (fastestCorrect) {
-              const ans = fastestCorrect.answers[qIdx];
-              document.getElementById('monitor-fastest-name').textContent = `${fastestCorrect.name} (${fastestCorrect.roll})`;
-              document.getElementById('monitor-fastest-time').textContent = `${(ans.reactionMs / 1000).toFixed(2)}s`;
-              document.getElementById('monitor-fastest-pts').textContent = `+${ans.points} pts`;
-            } else {
-              document.getElementById('monitor-fastest-name').textContent = 'No correct answers this round';
-              document.getElementById('monitor-fastest-time').textContent = '—';
-              document.getElementById('monitor-fastest-pts').textContent = '0 pts';
-            }
-          } else {
-            fastestBanner.classList.add('hidden');
-          }
-        }
-
-        // Top 10 Leaderboard List
-        const lbList = document.getElementById('monitor-leaderboard-list');
-        lbList.innerHTML = leaderboard.slice(0, 10).map((p, idx) => {
-          const rankColors = ['text-amber-400', 'text-slate-300', 'text-amber-600'];
-          return `
-            <div class="p-3 rounded-xl bg-slate-900/90 border border-slate-800 flex items-center justify-between gap-3">
-              <div class="flex items-center gap-3 min-w-0">
-                <span class="w-7 font-mono font-black text-base ${rankColors[idx] || 'text-slate-500'}">#${idx + 1}</span>
-                <div class="min-w-0">
-                  <p class="font-bold text-white text-sm truncate">${escapeHtml(p.name)}</p>
-                  <p class="text-[11px] font-mono text-slate-400 truncate">${escapeHtml(p.roll)}</p>
-                </div>
-              </div>
-              <span class="font-mono font-extrabold text-cyan-400 text-base shrink-0">${p.displayScore}</span>
-            </div>
-          `;
-        }).join('') || `<p class="text-center text-slate-500 text-sm py-8 font-mono">No participants yet</p>`;
-        return;
-      }
-
-      if (gameState.status === 'finished') {
-        if (!lastMonitorConfetti && typeof confetti === 'function') {
-          lastMonitorConfetti = true;
-          confetti({ particleCount: 120, spread: 90, origin: { y: 0.6 } });
-        }
-        const top3 = [leaderboard[1], leaderboard[0], leaderboard[2]]; // 2nd, 1st, 3rd visual podium
-        const heights = ['h-44 border-slate-400/50', 'h-56 border-amber-400/70 bg-amber-500/10', 'h-36 border-amber-700/50'];
-        const medals = ['🥈 2nd Place', '🥇 Champion', '🥉 3rd Place'];
-
-        document.getElementById('monitor-podium-cards').innerHTML = top3.map((p, i) => {
-          if (!p) return `<div class="p-6 rounded-2xl border border-slate-800 bg-slate-900/50 ${heights[i]} flex items-center justify-center text-slate-600 font-mono text-xs">—</div>`;
-          return `
-            <div class="p-6 rounded-3xl border-2 bg-slate-900/90 ${heights[i]} flex flex-col justify-between shadow-2xl">
-              <span class="text-xs font-mono font-bold uppercase tracking-wider text-amber-300">${medals[i]}</span>
-              <div>
-                <p class="text-xl font-black text-white truncate">${escapeHtml(p.name)}</p>
-                <p class="text-xs font-mono text-slate-400 truncate">${escapeHtml(p.roll)}</p>
-              </div>
-              <p class="text-2xl font-mono font-black text-emerald-400">${p.score || 0} pts</p>
-            </div>
-          `;
-        }).join('');
-
-        document.getElementById('monitor-runnerups').innerHTML = leaderboard.slice(3, 10).map((p, idx) => `
-          <div class="px-4 py-2.5 rounded-xl bg-slate-900/80 border border-slate-800 flex items-center justify-between text-sm">
-            <span class="font-mono text-slate-400">#${idx + 4} <strong class="text-white ml-2">${escapeHtml(p.name)}</strong> <span class="text-xs text-slate-500">(${escapeHtml(p.roll)})</span></span>
-            <span class="font-mono font-bold text-cyan-400">${p.score || 0} pts</span>
-          </div>
-        `).join('');
-      }
-    }
-
-    // Custom Organizer PIN Gate
-    function refreshAdminPinGateUI() {
-      const gate = document.getElementById('admin-pin-gate');
-      const dash = document.getElementById('admin-dashboard');
-      if (!gate || !dash) return;
-
-      if (isAdminUnlocked) {
-        gate.classList.add('hidden');
-        dash.classList.remove('hidden');
-        renderAdminDashboard();
-        return;
-      }
-
-      gate.classList.remove('hidden');
-      dash.classList.add('hidden');
-      const savedPin = localStorage.getItem(STORAGE_KEY_ADMIN_PIN);
-      const titleEl = document.getElementById('admin-gate-title');
-      const subEl = document.getElementById('admin-gate-subtitle');
-      const btnEl = document.getElementById('admin-pin-submit-btn');
-
-      if (savedPin) {
-        titleEl.textContent = 'Organizer Host Station';
-        subEl.textContent = 'Enter your private organizer PIN to access live stage controls.';
-        btnEl.textContent = 'UNLOCK HOST CONTROLS';
-      } else {
-        titleEl.textContent = 'Create Private Host PIN';
-        subEl.textContent = 'Set a custom organizer PIN (min 4 characters) to protect this control panel.';
-        btnEl.textContent = 'SET PIN & UNLOCK HOST';
-      }
-    }
-
-    document.getElementById('admin-pin-form')?.addEventListener('submit', (e) => {
-      e.preventDefault();
-      const input = document.getElementById('admin-pin-input');
-      const val = (input.value || '').trim();
-      if (val.length < 4) {
-        showToast('PIN must be at least 4 characters.', 'warn');
-        return;
-      }
-      const savedPin = localStorage.getItem(STORAGE_KEY_ADMIN_PIN);
-      if (!savedPin) {
-        localStorage.setItem(STORAGE_KEY_ADMIN_PIN, val);
-        isAdminUnlocked = true;
-        showToast('Private Host PIN set & unlocked!', 'success');
-      } else if (val === savedPin) {
-        isAdminUnlocked = true;
-        showToast('Host Station unlocked.', 'success');
-      } else {
-        showToast('Incorrect Host PIN.', 'error');
-        input.value = '';
-        return;
-      }
-      input.value = '';
-      refreshAdminPinGateUI();
-    });
-
-    function renderAdminDashboard() {
-      if (!isAdminUnlocked) return;
-      const playerCount = Object.keys(playersMap).length;
-      const qCount = gameState.questions.length;
-      const statusText = gameState.status === 'question'
-        ? `ACTIVE Q${gameState.currentQuestionIndex + 1}/${qCount}`
-        : gameState.status.toUpperCase();
-
-      document.getElementById('admin-status-summary').textContent =
-        `Status: ${statusText} • ${playerCount} Players Joined • ${qCount} Questions Loaded`;
-      document.getElementById('deck-count').textContent = qCount;
-
-      const listEl = document.getElementById('admin-question-list');
-      listEl.innerHTML = gameState.questions.map((q, idx) => `
-        <div class="p-4 rounded-xl bg-slate-900/90 border ${gameState.status === 'question' && gameState.currentQuestionIndex === idx ? 'border-cyan-400' : 'border-slate-800'} flex items-start justify-between gap-3">
-          <div class="min-w-0">
-            <div class="flex items-center gap-2 mb-1">
-              <span class="text-xs font-mono font-bold text-cyan-400">Q${idx + 1}</span>
-              <span class="text-[11px] font-mono text-emerald-400 uppercase">${escapeHtml(q.category)}</span>
-            </div>
-            <p class="text-sm font-semibold text-white mb-1.5">${escapeHtml(q.text)}</p>
-            <p class="text-xs font-mono text-slate-400">Correct: <span class="text-emerald-300">${['A', 'B', 'C', 'D'][q.correctIndex]} — ${escapeHtml(q.options[q.correctIndex])}</span></p>
-          </div>
-          <div class="flex items-center gap-1.5 shrink-0">
-            <button onclick="hostStartQuestion(${idx})" class="px-2.5 py-1.5 rounded-lg bg-cyan-500/20 hover:bg-cyan-500/30 text-cyan-300 text-xs font-mono font-bold">
-              Launch
-            </button>
-            <button onclick="deleteQuestion(${idx})" class="px-2.5 py-1.5 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 text-xs font-mono">
-              ✕
-            </button>
-          </div>
-        </div>
-      `).join('');
-    }
-
     window.hostStartQuestion = function (index) {
       if (!gameState.questions[index]) {
         showToast('No question at that index.', 'warn');
         return;
       }
+      ensureAudioCtx();
       gameState.status = 'question';
       gameState.currentQuestionIndex = index;
-      gameState.questionStartTime = Date.now();
+      gameState.questionStartTime = getServerNow();
       gameState.forcedEndAt = null;
       lastMonitorConfetti = false;
       broadcastFullStateFromHost();
@@ -1728,8 +1299,11 @@
     };
 
     window.hostForceEndRound = function () {
-      if (gameState.status !== 'question') return;
-      gameState.forcedEndAt = Date.now();
+      if (gameState.status !== 'question') {
+        showToast('No active question running.', 'warn');
+        return;
+      }
+      gameState.forcedEndAt = getServerNow();
       broadcastFullStateFromHost();
       showToast('Round ended early — results revealed!', 'info');
     };
@@ -1738,46 +1312,100 @@
       gameState.status = 'finished';
       gameState.forcedEndAt = null;
       broadcastFullStateFromHost();
-      showToast('Final Podium displayed!', 'success');
+      showToast('Final Winners Podium displayed!', 'success');
     };
 
     window.resetEntireQuiz = function () {
-      gameState.status = 'lobby';
-      gameState.currentQuestionIndex = 0;
-      gameState.questionStartTime = null;
-      gameState.forcedEndAt = null;
       playersMap = {};
+      gameState = {
+        status: 'lobby',
+        currentQuestionIndex: 0,
+        questionStartTime: null,
+        forcedEndAt: null,
+        questions: gameState.questions.length ? gameState.questions : JSON.parse(JSON.stringify(DEFAULT_QUESTIONS))
+      };
+      lastPlayerOptionsSignature = '';
+      lastMonitorOptionsSignature = '';
       lastMonitorConfetti = false;
-      if (socket && socket.connected) {
+      saveLocalSnapshot();
+      if (socket && isSocketConnected) {
         socket.emit('host_reset', gameState);
       }
-      broadcastFullStateFromHost();
-      showToast('Quiz reset to Lobby.', 'warn');
+      renderAll();
+      showToast('Quiz reset to clean lobby!', 'info');
     };
 
     window.simulateBots = function () {
-      const sampleBots = [
-        { id: 'bot_1', name: 'Ananya Verma', roll: '23EC014' },
-        { id: 'bot_2', name: 'Rohan Kulkarni', roll: '22EC089' },
-        { id: 'bot_3', name: 'Karthik Nair', roll: '24EC031' },
-        { id: 'bot_4', name: 'Sneha Reddy', roll: '23EC055' },
-        { id: 'bot_5', name: 'Vikram Aditya', roll: '22EC102' }
+      const botProfiles = [
+        { name: 'Ananya Reddy', roll: '23K91A0401 • ECE' },
+        { name: 'Rohan Verma', roll: '22K91A0445 • ECE' },
+        { name: 'Sneha Kulkarni', roll: '24K91A0419 • ECE' },
+        { name: 'Karthik Nair', roll: '22K91A0488 • ECE' },
+        { name: 'Divya Menon', roll: '23K91A0462 • ECE' }
       ];
-      sampleBots.forEach((b) => {
-        if (!playersMap[b.id]) {
-          playersMap[b.id] = { ...b, score: 0, answers: {} };
-        }
-        if (socket && socket.connected) {
-          socket.emit('join_player', playersMap[b.id]);
+      botProfiles.forEach((b, idx) => {
+        const botId = 'bot_' + idx;
+        const botPlayer = {
+          id: botId,
+          name: b.name,
+          roll: b.roll,
+          score: playersMap[botId]?.score || 0,
+          answers: playersMap[botId]?.answers || {}
+        };
+        playersMap[botId] = botPlayer;
+        if (socket && isSocketConnected) {
+          socket.emit('join_player', botPlayer);
         }
       });
-      broadcastFullStateFromHost();
-      showToast('5 simulated contenders joined!', 'success');
+      saveLocalSnapshot();
+      renderAll();
+      showToast('Added 5 simulated ECE students!', 'success');
     };
 
-    document.getElementById('add-question-form')?.addEventListener('submit', (e) => {
+    // Bot auto-answering loop during active answering phase
+    function tickBotAnswers() {
+      if (currentRole !== 'admin' || !isAdminUnlocked) return;
+      if (gameState.status !== 'question') return;
+      const timing = getRoundTiming();
+      if (timing.phase !== 'answering') return;
+
+      const qIdx = gameState.currentQuestionIndex;
+      const question = gameState.questions[qIdx];
+      if (!question) return;
+
+      const answerElapsed = timing.elapsedMs - READ_PHASE_MS;
+      Object.values(playersMap).forEach((p, idx) => {
+        if (!p.id.startsWith('bot_')) return;
+        if (p.answers && p.answers[qIdx]) return;
+        const targetReaction = 1400 + idx * 1850;
+        if (answerElapsed >= targetReaction) {
+          const isCorrect = Math.random() < 0.78;
+          const choice = isCorrect
+            ? question.correctIndex
+            : (question.correctIndex + 1 + (idx % 3)) % 4;
+          const points = isCorrect
+            ? Math.round(1000 * (1 - targetReaction / (2 * ANSWER_PHASE_MS)))
+            : 0;
+          if (!p.answers) p.answers = {};
+          p.answers[qIdx] = { choice, reactionMs: targetReaction, points, isCorrect };
+          p.score = Object.values(p.answers).reduce((s, a) => s + (a.points || 0), 0);
+          saveLocalSnapshot();
+          if (socket && isSocketConnected) {
+            socket.emit('submit_answer', {
+              playerId: p.id,
+              qIdx,
+              choice,
+              reactionMs: targetReaction
+            });
+          }
+        }
+      });
+    }
+
+    // Question Bank Add / Delete / Restore
+    document.getElementById('add-question-form').addEventListener('submit', (e) => {
       e.preventDefault();
-      const category = document.getElementById('new-q-category').value.trim();
+      const category = document.getElementById('new-q-category').value.trim() || 'ELECTRONICS';
       const text = document.getElementById('new-q-text').value.trim();
       const options = [
         document.getElementById('new-q-opt0').value.trim(),
@@ -1786,15 +1414,17 @@
         document.getElementById('new-q-opt3').value.trim()
       ];
       const correctIndex = Number(document.getElementById('new-q-correct').value);
-      gameState.questions.push({ category, text, options, correctIndex });
+      if (!text || options.some((o) => !o)) return;
+
+      gameState.questions.push({ category: category.toUpperCase(), text, options, correctIndex });
       e.target.reset();
       broadcastFullStateFromHost();
-      showToast('Question added to deck!', 'success');
+      showToast('Added question to deck!', 'success');
     });
 
-    window.deleteQuestion = function (idx) {
+    window.deleteQuestionAt = function (idx) {
       if (gameState.questions.length <= 1) {
-        showToast('Keep at least 1 question in the deck.', 'warn');
+        showToast('At least 1 question is required.', 'warn');
         return;
       }
       gameState.questions.splice(idx, 1);
@@ -1806,13 +1436,501 @@
     };
 
     window.restoreDefaultQuestions = function () {
-      gameState.questions = [...DEFAULT_QUESTIONS];
+      gameState.questions = JSON.parse(JSON.stringify(DEFAULT_QUESTIONS));
+      gameState.currentQuestionIndex = 0;
       broadcastFullStateFromHost();
-      showToast('Restored default 10 Electronics questions.', 'success');
+      showToast('Restored 10 default ECE questions!', 'success');
     };
 
+    // -------------------------------------------------------------------------
+    // 11. RENDERING PIPELINE (PLAYER, MONITOR, ADMIN)
+    // -------------------------------------------------------------------------
+    function renderAll() {
+      const timing = getRoundTiming();
+      const leaderboard = getSortedLeaderboard(timing);
+
+      handleStageAudioCues(timing);
+
+      if (currentRole === 'player') {
+        renderPlayerView(timing, leaderboard);
+      } else if (currentRole === 'monitor') {
+        renderMonitorView(timing, leaderboard);
+      } else if (currentRole === 'admin') {
+        renderAdminView(timing, leaderboard);
+      }
+    }
+
+    function handleStageAudioCues(timing) {
+      if (gameState.status !== 'question') {
+        lastAudioCueKey = '';
+        return;
+      }
+      const qIdx = gameState.currentQuestionIndex;
+      if (timing.phase === 'answering') {
+        const unlockKey = `unlock_${qIdx}`;
+        if (lastAudioCueKey !== unlockKey && timing.elapsedMs < READ_PHASE_MS + 600) {
+          lastAudioCueKey = unlockKey;
+          playSfxUnlock();
+          const flash = document.getElementById('player-unlock-flash');
+          if (flash) {
+            flash.classList.remove('hidden', 'animate-unlock-flash');
+            void flash.offsetWidth;
+            flash.classList.add('animate-unlock-flash');
+            setTimeout(() => flash.classList.add('hidden'), 1600);
+          }
+        }
+        if (timing.remainingSec <= 5 && timing.remainingSec >= 1) {
+          const tickKey = `tick_${qIdx}_${timing.remainingSec}`;
+          if (lastAudioCueKey !== tickKey) {
+            lastAudioCueKey = tickKey;
+            playSfxTick(true);
+          }
+        }
+      } else if (timing.phase === 'ended') {
+        const endKey = `end_${qIdx}`;
+        if (lastAudioCueKey !== endKey) {
+          lastAudioCueKey = endKey;
+          playSfxRoundEnd();
+        }
+      }
+    }
+
+    function updateCircularRing(ringEl, wrapperEl, timing) {
+      if (!ringEl) return;
+      const radius = Number(ringEl.getAttribute('r')) || 27;
+      const circumference = 2 * Math.PI * radius;
+      const fraction = Math.max(0, Math.min(1, (TOTAL_QUESTION_MS - timing.elapsedMs) / TOTAL_QUESTION_MS));
+      ringEl.style.strokeDasharray = String(circumference);
+      ringEl.style.strokeDashoffset = String(circumference * (1 - fraction));
+
+      if (timing.phase === 'reading') {
+        ringEl.style.stroke = '#06B6D4'; // Cyan
+        wrapperEl?.classList.remove('urgent-pulse');
+      } else if (timing.phase === 'answering') {
+        if (timing.remainingSec <= 5) {
+          ringEl.style.stroke = '#F43F5E'; // Crimson urgent
+          wrapperEl?.classList.add('urgent-pulse');
+        } else if (timing.remainingSec <= 12) {
+          ringEl.style.stroke = '#F59E0B'; // Amber
+          wrapperEl?.classList.remove('urgent-pulse');
+        } else {
+          ringEl.style.stroke = '#10B981'; // Emerald
+          wrapperEl?.classList.remove('urgent-pulse');
+        }
+      } else {
+        ringEl.style.stroke = '#64748B';
+        wrapperEl?.classList.remove('urgent-pulse');
+      }
+    }
+
+    function renderPlayerView(timing, leaderboard) {
+      const me = myPlayerId ? playersMap[myPlayerId] : null;
+      const joinCard = document.getElementById('player-join-card');
+      const arena = document.getElementById('player-arena');
+
+      if (!me) {
+        joinCard.classList.remove('hidden');
+        arena.classList.add('hidden');
+        return;
+      }
+
+      joinCard.classList.add('hidden');
+      arena.classList.remove('hidden');
+
+      const myRankIdx = leaderboard.findIndex((p) => p.id === me.id);
+      const myDisplayScore = myRankIdx >= 0 ? leaderboard[myRankIdx].displayScore : 0;
+
+      document.getElementById('player-badge-name').textContent = me.name;
+      document.getElementById('player-badge-roll').textContent = me.roll;
+      document.getElementById('player-badge-rank').textContent = myRankIdx >= 0 ? `#${myRankIdx + 1}` : '#—';
+      document.getElementById('player-badge-score').textContent = String(myDisplayScore);
+
+      const lobbyScreen = document.getElementById('player-state-lobby');
+      const questionScreen = document.getElementById('player-state-question');
+      const finishedScreen = document.getElementById('player-state-finished');
+
+      lobbyScreen.classList.toggle('hidden', gameState.status !== 'lobby');
+      questionScreen.classList.toggle('hidden', gameState.status !== 'question');
+      finishedScreen.classList.toggle('hidden', gameState.status !== 'finished');
+
+      if (gameState.status === 'lobby') {
+        const count = Object.keys(playersMap).length;
+        document.getElementById('player-lobby-count').textContent = `${count} participant${count === 1 ? '' : 's'} connected`;
+        return;
+      }
+
+      if (gameState.status === 'finished') {
+        document.getElementById('player-final-rank').textContent = myRankIdx >= 0 ? `#${myRankIdx + 1}` : '#—';
+        document.getElementById('player-final-score').textContent = `${me.score || 0} Points`;
+        return;
+      }
+
+      // Active Question Screen
+      const qIdx = gameState.currentQuestionIndex;
+      const question = gameState.questions[qIdx];
+      if (!question) return;
+
+      document.getElementById('player-q-number').textContent = `QUESTION ${qIdx + 1} OF ${gameState.questions.length}`;
+      document.getElementById('player-q-category').textContent = question.category || 'ELECTRONICS';
+      document.getElementById('player-q-text').textContent = question.text;
+      document.getElementById('player-ring-sec').textContent = String(timing.remainingSec);
+
+      updateCircularRing(
+        document.getElementById('player-timer-ring'),
+        document.getElementById('player-ring-wrapper'),
+        timing
+      );
+
+      const myAns = me.answers ? me.answers[qIdx] : null;
+      const phaseText = document.getElementById('player-phase-text');
+      const bonusHint = document.getElementById('player-bonus-hint');
+      const readLock = document.getElementById('player-read-lock');
+      const optionsGrid = document.getElementById('player-options-grid');
+      const lockedBanner = document.getElementById('player-locked-banner');
+      const roundResult = document.getElementById('player-round-result');
+
+      if (timing.phase === 'reading') {
+        phaseText.textContent = 'READ QUESTION';
+        bonusHint.textContent = `Options unlock in ${timing.readRemainingSec}s...`;
+        document.getElementById('player-read-countdown').textContent = String(timing.readRemainingSec);
+
+        readLock.classList.remove('hidden');
+        optionsGrid.classList.add('hidden');
+        optionsGrid.classList.remove('grid');
+        lockedBanner.classList.add('hidden');
+        roundResult.classList.add('hidden');
+        lastPlayerOptionsSignature = '';
+        return;
+      }
+
+      readLock.classList.add('hidden');
+      optionsGrid.classList.remove('hidden');
+      optionsGrid.classList.add('grid');
+
+      if (timing.phase === 'answering') {
+        if (myAns) {
+          phaseText.textContent = 'ANSWER LOCKED';
+          bonusHint.textContent = 'Results reveal when 30s ends';
+          lockedBanner.classList.remove('hidden');
+          document.getElementById('player-locked-time').textContent =
+            `Locked in at ${(myAns.reactionMs / 1000).toFixed(2)}s • Results reveal when timer ends`;
+        } else {
+          phaseText.textContent = 'TAP FAST!';
+          const livePotential = Math.round(1000 * (1 - Math.max(0, timing.elapsedMs - READ_PHASE_MS) / (2 * ANSWER_PHASE_MS)));
+          bonusHint.textContent = `Current speed value: ~${livePotential} pts`;
+          lockedBanner.classList.add('hidden');
+        }
+        roundResult.classList.add('hidden');
+      } else {
+        // Round ended (30s complete)
+        phaseText.textContent = 'TIME UP';
+        bonusHint.textContent = 'Round complete';
+        lockedBanner.classList.add('hidden');
+        roundResult.classList.remove('hidden');
+
+        if (!myAns) {
+          roundResult.className = 'rounded-2xl p-5 border border-slate-700 bg-slate-900/90 text-center animate-slide-up';
+          document.getElementById('player-result-icon').textContent = '⌛';
+          document.getElementById('player-result-title').textContent = "Time's Up!";
+          document.getElementById('player-result-title').className = 'text-xl font-extrabold text-slate-300';
+          document.getElementById('player-result-detail').textContent = '+0 pts • No option selected';
+        } else if (myAns.isCorrect) {
+          roundResult.className = 'rounded-2xl p-5 border border-emerald-500/45 bg-emerald-950/50 text-center animate-slide-up';
+          document.getElementById('player-result-icon').textContent = '⚡';
+          document.getElementById('player-result-title').textContent = 'Correct Answer!';
+          document.getElementById('player-result-title').className = 'text-xl font-extrabold text-emerald-400';
+          document.getElementById('player-result-detail').textContent =
+            `+${myAns.points} pts • Reaction: ${(myAns.reactionMs / 1000).toFixed(2)}s`;
+        } else {
+          roundResult.className = 'rounded-2xl p-5 border border-rose-500/45 bg-rose-950/50 text-center animate-slide-up';
+          document.getElementById('player-result-icon').textContent = '❌';
+          document.getElementById('player-result-title').textContent = 'Incorrect Option';
+          document.getElementById('player-result-title').className = 'text-xl font-extrabold text-rose-400';
+          document.getElementById('player-result-detail').textContent =
+            `+0 pts • Reaction: ${(myAns.reactionMs / 1000).toFixed(2)}s`;
+        }
+      }
+
+      // Render option buttons ONLY when state signature changes so mobile taps never drop!
+      const sig = `${qIdx}_${timing.phase}_${myAns ? myAns.choice : 'none'}`;
+      if (sig !== lastPlayerOptionsSignature) {
+        lastPlayerOptionsSignature = sig;
+        optionsGrid.innerHTML = '';
+        const letters = ['A', 'B', 'C', 'D'];
+
+        question.options.forEach((optText, idx) => {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.style.animationDelay = `${idx * 55}ms`;
+
+          let btnClasses = 'option-btn w-full p-4 rounded-2xl border text-left flex items-center justify-between gap-3 transition-all ';
+          let badgeHTML = '';
+
+          if (timing.phase === 'answering') {
+            if (!myAns) {
+              btnClasses += 'animate-option-unlock bg-slate-900/90 hover:bg-cyan-950/60 border-slate-700 hover:border-cyan-400 text-white active:scale-[0.98] shadow-md';
+            } else if (myAns.choice === idx) {
+              // Neutral locked highlight — zero spoiler about correctness until 30s ends!
+              btnClasses += 'bg-cyan-500/20 border-cyan-400 text-cyan-200 shadow-lg shadow-cyan-500/20';
+              badgeHTML = '<span class="text-xs font-mono font-bold px-2.5 py-1 rounded-lg bg-cyan-500/30 text-cyan-200 shrink-0">🔒 LOCKED</span>';
+            } else {
+              btnClasses += 'bg-slate-950/60 border-slate-800/70 text-slate-500 opacity-60';
+            }
+          } else {
+            // Round ended: reveal right/wrong colors
+            const isCorrectOpt = idx === Number(question.correctIndex);
+            const isMyChoice = myAns && myAns.choice === idx;
+            if (isCorrectOpt) {
+              btnClasses += 'bg-emerald-500/20 border-emerald-400 text-emerald-200 shadow-lg shadow-emerald-500/15';
+              badgeHTML = '<span class="text-xs font-mono font-bold px-2.5 py-1 rounded-lg bg-emerald-500/30 text-emerald-200 shrink-0">✓ CORRECT</span>';
+            } else if (isMyChoice) {
+              btnClasses += 'bg-rose-500/20 border-rose-400 text-rose-200';
+              badgeHTML = '<span class="text-xs font-mono font-bold px-2.5 py-1 rounded-lg bg-rose-500/30 text-rose-200 shrink-0">✕ YOUR PICK</span>';
+            } else {
+              btnClasses += 'bg-slate-950/60 border-slate-800/70 text-slate-500 opacity-55';
+            }
+          }
+
+          btn.className = btnClasses;
+          btn.disabled = (timing.phase !== 'answering' || Boolean(myAns));
+          btn.innerHTML = `
+            <div class="flex items-center gap-3 min-w-0">
+              <span class="w-8 h-8 rounded-xl bg-slate-800/90 border border-slate-700 flex items-center justify-center font-mono font-extrabold text-sm text-cyan-300 shrink-0">${letters[idx]}</span>
+              <span class="font-semibold text-sm sm:text-base leading-snug break-words">${escapeHtml(optText)}</span>
+            </div>
+            ${badgeHTML}
+          `;
+
+          if (timing.phase === 'answering' && !myAns) {
+            btn.addEventListener('pointerdown', (ev) => {
+              ev.preventDefault();
+              handlePlayerSelectOption(idx);
+            });
+            btn.addEventListener('click', () => handlePlayerSelectOption(idx));
+          }
+
+          optionsGrid.appendChild(btn);
+        });
+      }
+    }
+
+    function renderMonitorView(timing, leaderboard) {
+      generateMonitorQRCode();
+      const lobby = document.getElementById('monitor-lobby');
+      const active = document.getElementById('monitor-active');
+      const podium = document.getElementById('monitor-podium');
+
+      lobby.classList.toggle('hidden', gameState.status !== 'lobby');
+      lobby.classList.toggle('grid', gameState.status === 'lobby');
+      active.classList.toggle('hidden', gameState.status !== 'question');
+      active.classList.toggle('grid', gameState.status === 'question');
+      podium.classList.toggle('hidden', gameState.status !== 'finished');
+      podium.classList.toggle('flex', gameState.status === 'finished');
+
+      const allPlayers = Object.values(playersMap);
+
+      if (gameState.status === 'lobby') {
+        document.getElementById('monitor-player-count').textContent = String(allPlayers.length);
+        const grid = document.getElementById('monitor-player-grid');
+        if (allPlayers.length === 0) {
+          grid.innerHTML = '<div class="col-span-full py-16 text-center text-slate-500 font-mono text-sm">Waiting for students to scan the QR code...</div>';
+        } else {
+          grid.innerHTML = allPlayers.map((p) => `
+            <div class="p-3.5 rounded-2xl bg-slate-900/90 border border-cyan-500/25 flex items-center gap-2.5 animate-slide-up">
+              <span class="w-2.5 h-2.5 rounded-full bg-emerald-400 shrink-0"></span>
+              <div class="min-w-0">
+                <p class="font-bold text-white text-sm truncate">${escapeHtml(p.name)}</p>
+                <p class="text-[11px] font-mono text-slate-400 truncate">${escapeHtml(p.roll)}</p>
+              </div>
+            </div>
+          `).join('');
+        }
+        return;
+      }
+
+      if (gameState.status === 'finished') {
+        renderMonitorPodium(leaderboard);
+        return;
+      }
+
+      // Active Question Screen on Monitor
+      const qIdx = gameState.currentQuestionIndex;
+      const question = gameState.questions[qIdx];
+      if (!question) return;
+
+      document.getElementById('monitor-q-badge').textContent = `QUESTION ${qIdx + 1} / ${gameState.questions.length}`;
+      document.getElementById('monitor-q-category').textContent = question.category || 'ELECTRONICS';
+      document.getElementById('monitor-q-text').textContent = question.text;
+      document.getElementById('monitor-timer-pill').textContent = String(timing.remainingSec);
+
+      const answeredCount = allPlayers.filter((p) => p.answers && p.answers[qIdx]).length;
+      document.getElementById('monitor-answered-pill').textContent = `${answeredCount} / ${allPlayers.length} Answered`;
+
+      updateCircularRing(
+        document.getElementById('monitor-timer-ring'),
+        document.getElementById('monitor-ring-wrapper'),
+        timing
+      );
+
+      const readNotice = document.getElementById('monitor-read-notice');
+      const optGrid = document.getElementById('monitor-options-grid');
+      const fastestBanner = document.getElementById('monitor-fastest-banner');
+
+      if (timing.phase === 'reading') {
+        readNotice.classList.remove('hidden');
+        document.getElementById('monitor-read-sec').textContent = String(timing.readRemainingSec);
+        optGrid.classList.add('hidden');
+        optGrid.classList.remove('grid');
+        fastestBanner.classList.add('hidden');
+        lastMonitorOptionsSignature = '';
+      } else {
+        readNotice.classList.add('hidden');
+        optGrid.classList.remove('hidden');
+        optGrid.classList.add('grid');
+
+        const monSig = `${qIdx}_${timing.phase}`;
+        if (monSig !== lastMonitorOptionsSignature) {
+          lastMonitorOptionsSignature = monSig;
+          const letters = ['A', 'B', 'C', 'D'];
+          optGrid.innerHTML = question.options.map((opt, idx) => {
+            const isCorrect = timing.isRoundOver && idx === Number(question.correctIndex);
+            const cardStyle = isCorrect
+              ? 'bg-emerald-500/25 border-emerald-400 text-emerald-200 shadow-lg shadow-emerald-500/20'
+              : 'bg-slate-900/90 border-slate-700/80 text-white';
+            return `
+              <div class="p-4 rounded-2xl border flex items-center gap-3 ${cardStyle}">
+                <span class="w-9 h-9 rounded-xl bg-slate-800 border border-slate-700 flex items-center justify-center font-mono font-extrabold text-cyan-300 shrink-0">${letters[idx]}</span>
+                <span class="font-bold text-base leading-snug">${escapeHtml(opt)}</span>
+              </div>
+            `;
+          }).join('');
+        }
+
+        if (timing.isRoundOver) {
+          const roundWinners = allPlayers
+            .filter((p) => p.answers && p.answers[qIdx] && p.answers[qIdx].isCorrect)
+            .sort((a, b) => a.answers[qIdx].reactionMs - b.answers[qIdx].reactionMs);
+
+          if (roundWinners.length > 0) {
+            const fastest = roundWinners[0];
+            const ans = fastest.answers[qIdx];
+            fastestBanner.classList.remove('hidden');
+            document.getElementById('monitor-fastest-name').textContent = `${fastest.name} (${fastest.roll})`;
+            document.getElementById('monitor-fastest-time').textContent = `${(ans.reactionMs / 1000).toFixed(2)}s`;
+            document.getElementById('monitor-fastest-pts').textContent = `+${ans.points} pts`;
+          } else {
+            fastestBanner.classList.add('hidden');
+          }
+        } else {
+          fastestBanner.classList.add('hidden');
+        }
+      }
+
+      // Render Top 10 Cumulative Leaderboard
+      const lbList = document.getElementById('monitor-leaderboard-list');
+      const top10 = leaderboard.slice(0, 10);
+      if (top10.length === 0) {
+        lbList.innerHTML = '<p class="text-sm text-slate-500 font-mono text-center py-8">No contenders yet.</p>';
+      } else {
+        lbList.innerHTML = top10.map((p, idx) => {
+          const medal = idx === 0 ? '🥇' : idx === 1 ? '🥈' : idx === 2 ? '🥉' : `#${idx + 1}`;
+          const rowStyle = idx === 0
+            ? 'bg-amber-500/15 border-amber-400/45'
+            : idx === 1
+              ? 'bg-slate-300/10 border-slate-400/35'
+              : idx === 2
+                ? 'bg-amber-700/15 border-amber-600/35'
+                : 'bg-slate-900/80 border-slate-800';
+          return `
+            <div class="px-4 py-3 rounded-xl border flex items-center justify-between gap-2 ${rowStyle}">
+              <div class="flex items-center gap-3 min-w-0">
+                <span class="font-mono font-extrabold text-sm w-7 text-center shrink-0">${medal}</span>
+                <div class="min-w-0">
+                  <p class="font-bold text-white text-sm truncate">${escapeHtml(p.name)}</p>
+                  <p class="text-[11px] font-mono text-slate-400 truncate">${escapeHtml(p.roll)}</p>
+                </div>
+              </div>
+              <span class="font-mono font-black text-cyan-400 text-base shrink-0">${p.displayScore}</span>
+            </div>
+          `;
+        }).join('');
+      }
+    }
+
+    function renderMonitorPodium(leaderboard) {
+      if (!lastMonitorConfetti && typeof window.confetti === 'function') {
+        lastMonitorConfetti = true;
+        window.confetti({ particleCount: 110, spread: 80, origin: { y: 0.6 } });
+      }
+      const podiumCards = document.getElementById('monitor-podium-cards');
+      const runnerUps = document.getElementById('monitor-runnerups');
+
+      const order = [1, 0, 2]; // 2nd left, 1st center, 3rd right
+      podiumCards.innerHTML = order.map((rankIdx) => {
+        const p = leaderboard[rankIdx];
+        if (!p) return '<div></div>';
+        const isFirst = rankIdx === 0;
+        const badge = rankIdx === 0 ? '🥇 1ST PLACE' : rankIdx === 1 ? '🥈 2ND PLACE' : '🥉 3RD PLACE';
+        const heightCls = isFirst ? 'py-10 border-amber-400/60 bg-amber-500/15' : 'py-7 border-slate-700 bg-slate-900/90';
+        return `
+          <div class="rounded-3xl border px-6 ${heightCls} flex flex-col items-center justify-center shadow-xl">
+            <span class="text-xs font-mono font-extrabold tracking-widest text-amber-300 mb-2">${badge}</span>
+            <p class="text-xl sm:text-2xl font-black text-white truncate max-w-full">${escapeHtml(p.name)}</p>
+            <p class="text-xs font-mono text-slate-400 mb-3">${escapeHtml(p.roll)}</p>
+            <span class="px-4 py-1.5 rounded-full bg-slate-950 border border-cyan-500/35 font-mono font-black text-cyan-400 text-lg">${p.score || 0} pts</span>
+          </div>
+        `;
+      }).join('');
+
+      const rest = leaderboard.slice(3, 10);
+      runnerUps.innerHTML = rest.map((p, idx) => `
+        <div class="px-4 py-2.5 rounded-xl bg-slate-900/80 border border-slate-800 flex items-center justify-between text-sm">
+          <span class="font-mono text-slate-400">#${idx + 4} <strong class="text-white ml-2">${escapeHtml(p.name)}</strong> <span class="text-xs text-slate-500">(${escapeHtml(p.roll)})</span></span>
+          <span class="font-mono font-bold text-cyan-400">${p.score || 0} pts</span>
+        </div>
+      `).join('');
+    }
+
+    function renderAdminView(timing, leaderboard) {
+      if (!isAdminUnlocked) return;
+      const playerCount = Object.keys(playersMap).length;
+      const qCount = gameState.questions.length;
+      let statusLabel = gameState.status.toUpperCase();
+      if (gameState.status === 'question') {
+        statusLabel = `Q${gameState.currentQuestionIndex + 1}/${qCount} (${timing.phase.toUpperCase()} • ${timing.remainingSec}s)`;
+      }
+      document.getElementById('admin-status-summary').textContent =
+        `Status: ${statusLabel} • ${playerCount} Players Joined • ${qCount} Questions Loaded`;
+
+      document.getElementById('deck-count').textContent = String(qCount);
+      const listEl = document.getElementById('admin-question-list');
+      listEl.innerHTML = gameState.questions.map((q, idx) => {
+        const isCurrent = gameState.status === 'question' && gameState.currentQuestionIndex === idx;
+        return `
+          <div class="p-4 rounded-xl border ${isCurrent ? 'bg-cyan-950/40 border-cyan-400/50' : 'bg-slate-950/80 border-slate-800'} flex items-start justify-between gap-3">
+            <div class="min-w-0">
+              <div class="flex items-center gap-2 mb-1">
+                <span class="text-xs font-mono font-bold text-cyan-400">Q${idx + 1}</span>
+                <span class="text-[10px] font-mono uppercase px-2 py-0.5 rounded bg-slate-800 text-emerald-400">${escapeHtml(q.category)}</span>
+              </div>
+              <p class="text-sm font-semibold text-white mb-1.5">${escapeHtml(q.text)}</p>
+              <p class="text-xs font-mono text-emerald-400">✓ Answer: ${['A', 'B', 'C', 'D'][q.correctIndex]}. ${escapeHtml(q.options[q.correctIndex])}</p>
+            </div>
+            <div class="flex items-center gap-2 shrink-0">
+              <button onclick="hostStartQuestion(${idx})" class="px-2.5 py-1.5 rounded-lg bg-cyan-500/20 hover:bg-cyan-500/30 text-cyan-300 text-xs font-mono font-bold">
+                Launch
+              </button>
+              <button onclick="deleteQuestionAt(${idx})" class="px-2.5 py-1.5 rounded-lg bg-rose-500/15 hover:bg-rose-500/30 text-rose-300 text-xs font-mono">
+                ✕
+              </button>
+            </div>
+          </div>
+        `;
+      }).join('');
+    }
+
     function escapeHtml(str) {
-      return String(str ?? '')
+      return String(str || '')
         .replace(/&/g, '&amp;')
         .replace(/</g, '&lt;')
         .replace(/>/g, '&gt;')
@@ -1820,70 +1938,19 @@
         .replace(/'/g, '&#39;');
     }
 
-    function onStateUpdated() {
-      // Auto-answer for simulated bots during answering phase
-      if (currentRole === 'admin' && gameState.status === 'question') {
-        const timing = getRoundTiming();
-        const qIdx = gameState.currentQuestionIndex;
-        const question = gameState.questions[qIdx];
-        if (timing.phase === 'answering' && question) {
-          let updated = false;
-          Object.values(playersMap).forEach((p) => {
-            if (p.id.startsWith('bot_') && (!p.answers || !p.answers[qIdx])) {
-              const botDelay = (parseInt(p.id.slice(-1), 10) || 2) * 1800;
-              if (timing.elapsedMs - READ_PHASE_MS >= botDelay) {
-                const isRight = Math.random() > 0.35;
-                const choice = isRight ? question.correctIndex : (question.correctIndex + 1) % 4;
-                const pts = isRight ? Math.round(1000 * (1 - botDelay / (2 * ANSWER_PHASE_MS))) : 0;
-                if (!p.answers) p.answers = {};
-                p.answers[qIdx] = { choice, reactionMs: botDelay, points: pts, isCorrect: isRight };
-                p.score = Object.values(p.answers).reduce((s, a) => s + (a.points || 0), 0);
-                updated = true;
-              }
-            }
-          });
-          if (updated) {
-            broadcastFullStateFromHost();
-            return;
-          }
-        }
-      }
-
-      if (currentRole === 'player') renderPlayerView();
-      if (currentRole === 'monitor') renderMonitorView();
-      if (currentRole === 'admin') renderAdminDashboard();
-    }
-
     // -------------------------------------------------------------------------
-    // 10. BOOTSTRAP ON LOAD
+    // 12. BOOTSTRAP & 100MS REAL-TIME TICK LOOP
     // -------------------------------------------------------------------------
     window.addEventListener('DOMContentLoaded', () => {
       updateSoundToggleUI();
-      const params = new URLSearchParams(window.location.search);
-      const requestedRole = (params.get('role') || params.get('view') || '').toLowerCase();
-
-      // Strictly separate Student, Monitor, and Host routes:
-      // - Default URL (or ?room=XXXXX from QR scan) -> Student Player ONLY (no switcher tabs)
-      // - ?role=monitor -> Auditorium Projector View ONLY
-      // - ?role=host (or ?role=admin) -> Organizer Control Panel ONLY (protected by custom PIN)
-      if (requestedRole === 'host' || requestedRole === 'admin') {
-        isStudentLockedDevice = false;
-        switchRole('admin');
-      } else if (requestedRole === 'monitor') {
-        isStudentLockedDevice = false;
-        switchRole('monitor');
-      } else {
-        isStudentLockedDevice = true;
-        switchRole('player');
-      }
+      detectInitialRole();
+      initRealtimeTransport();
+      renderAll();
 
       setInterval(() => {
-        if (gameState.status === 'question') {
-          onStateUpdated();
-        }
+        tickBotAnswers();
+        renderAll();
       }, 100);
-
-      initBackend();
     });
   </script>
 </body>
