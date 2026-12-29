@@ -1,0 +1,1890 @@
+﻿<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Electronics Club — Fastest Finger First Live Quiz</title>
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Google Fonts: Inter & JetBrains Mono -->
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+  <!-- QRCode.js for live lobby QR generation -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+  <!-- Native Socket.IO Client served directly from your Node/Render server over HTTPS -->
+  <script src="/socket.io/socket.io.js"></script>
+  <!-- Canvas Confetti for final podium celebration -->
+  <script src="https://cdn.jsdelivr.net/npm/canvas-confetti@1.6.0/dist/confetti.browser.min.js"></script>
+
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'sans-serif'],
+            mono: ['JetBrains Mono', 'monospace'],
+          },
+          colors: {
+            obsidian: '#070B14',
+            panel: '#0F172A',
+            card: '#1E293B',
+            neonCyan: '#06B6D4',
+            neonEmerald: '#10B981',
+            neonAmber: '#F59E0B',
+          }
+        }
+      }
+    };
+  </script>
+
+  <style>
+    body {
+      background-color: #050811;
+      color: #F8FAFC;
+      background-image:
+        radial-gradient(circle at 18% 15%, rgba(6, 182, 212, 0.14) 0%, transparent 42%),
+        radial-gradient(circle at 82% 85%, rgba(16, 185, 129, 0.12) 0%, transparent 45%),
+        radial-gradient(circle at 50% 50%, rgba(15, 23, 42, 0.85) 0%, #050811 100%),
+        linear-gradient(rgba(6, 182, 212, 0.06) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(6, 182, 212, 0.06) 1px, transparent 1px);
+      background-size: 100% 100%, 100% 100%, 100% 100%, 40px 40px, 40px 40px;
+      min-height: 100vh;
+      overflow-x: hidden;
+    }
+
+    /* Animated Oscilloscope & PCB Ambient Overlay */
+    .pcb-backdrop {
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      z-index: 0;
+      overflow: hidden;
+    }
+
+    @keyframes scanlineSweep {
+      0% { transform: translateY(-100%); opacity: 0; }
+      40% { opacity: 0.35; }
+      100% { transform: translateY(100vh); opacity: 0; }
+    }
+    .oscilloscope-scan {
+      position: absolute;
+      left: 0;
+      right: 0;
+      height: 2px;
+      background: linear-gradient(90deg, transparent, rgba(6, 182, 212, 0.55), rgba(16, 185, 129, 0.65), transparent);
+      box-shadow: 0 0 18px rgba(6, 182, 212, 0.6);
+      animation: scanlineSweep 7s linear infinite;
+    }
+
+    @keyframes pulseGlow {
+      0%, 100% { box-shadow: 0 0 20px rgba(6, 182, 212, 0.25), inset 0 0 12px rgba(6, 182, 212, 0.1); }
+      50% { box-shadow: 0 0 38px rgba(6, 182, 212, 0.6), inset 0 0 18px rgba(6, 182, 212, 0.25); }
+    }
+    .glow-cyan { animation: pulseGlow 2.4s infinite; }
+
+    @keyframes urgentPulse {
+      0%, 100% { transform: scale(1); filter: drop-shadow(0 0 8px rgba(244, 63, 94, 0.5)); }
+      50% { transform: scale(1.05); filter: drop-shadow(0 0 18px rgba(244, 63, 94, 0.95)); }
+    }
+    .urgent-pulse { animation: urgentPulse 0.7s ease-in-out infinite; }
+
+    @keyframes slideUp {
+      from { opacity: 0; transform: translateY(14px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+    .animate-slide-up { animation: slideUp 0.28s cubic-bezier(0.16, 1, 0.3, 1) forwards; }
+
+    @keyframes optionUnlockPop {
+      0% { opacity: 0; transform: translateY(16px) scale(0.96); }
+      70% { opacity: 1; transform: translateY(-2px) scale(1.01); }
+      100% { opacity: 1; transform: translateY(0) scale(1); }
+    }
+    .animate-option-unlock {
+      animation: optionUnlockPop 0.36s cubic-bezier(0.22, 1, 0.36, 1) both;
+    }
+
+    @keyframes lockInBurst {
+      0% { box-shadow: 0 0 0 0 rgba(6, 182, 212, 0.75); transform: scale(0.985); }
+      50% { box-shadow: 0 0 0 14px rgba(6, 182, 212, 0); transform: scale(1.01); }
+      100% { box-shadow: 0 0 24px rgba(6, 182, 212, 0.35); transform: scale(1); }
+    }
+    .animate-lock-burst {
+      animation: lockInBurst 0.45s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+    }
+
+    @keyframes unlockFlashBanner {
+      0% { opacity: 0; transform: scale(0.9); }
+      20% { opacity: 1; transform: scale(1.03); }
+      80% { opacity: 1; transform: scale(1); }
+      100% { opacity: 0; transform: translateY(-6px); }
+    }
+    .animate-unlock-flash {
+      animation: unlockFlashBanner 1.6s ease-out forwards;
+    }
+
+    .glass-panel {
+      background: rgba(11, 18, 34, 0.82);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+    }
+
+    .option-btn {
+      touch-action: manipulation;
+      user-select: none;
+      -webkit-tap-highlight-color: transparent;
+      cursor: pointer;
+    }
+
+    /* Circular SVG Timer Smooth Transition */
+    .timer-ring-progress {
+      transition: stroke-dashoffset 0.12s linear, stroke 0.35s ease;
+      transform: rotate(-90deg);
+      transform-origin: 50% 50%;
+    }
+
+    /* Custom subtle scrollbars */
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: #0F172A; }
+    ::-webkit-scrollbar-thumb { background: #334155; border-radius: 999px; }
+    ::-webkit-scrollbar-thumb:hover { background: #475569; }
+  </style>
+</head>
+<body class="antialiased selection:bg-cyan-500/30 selection:text-cyan-200 flex flex-col relative">
+
+  <!-- Ambient Silicon-Wafer & Oscilloscope Backdrop -->
+  <div class="pcb-backdrop" aria-hidden="true">
+    <div class="oscilloscope-scan"></div>
+    <svg class="w-full h-full opacity-[0.07]" xmlns="http://www.w3.org/2000/svg">
+      <defs>
+        <pattern id="pcb-traces" width="160" height="160" patternUnits="userSpaceOnUse">
+          <path d="M0 40 H45 L65 60 H110 M110 60 L130 40 H160 M20 120 H70 L90 100 H160 M80 0 V30 L100 50" fill="none" stroke="#06B6D4" stroke-width="1.5"/>
+          <circle cx="110" cy="60" r="3.5" fill="none" stroke="#10B981" stroke-width="1.5"/>
+          <circle cx="20" cy="120" r="3" fill="#06B6D4"/>
+          <circle cx="100" cy="50" r="3" fill="#10B981"/>
+        </pattern>
+      </defs>
+      <rect width="100%" height="100%" fill="url(#pcb-traces)"/>
+    </svg>
+  </div>
+
+  <!-- Toast Notification Banner (Replaces alert/confirm) -->
+  <div id="toast-container" class="fixed top-4 right-4 z-50 flex flex-col gap-2 pointer-events-none max-w-sm w-full px-4 sm:px-0"></div>
+
+  <!-- Top Navigation & Role Switcher Bar -->
+  <header class="border-b border-cyan-500/20 bg-slate-950/85 backdrop-blur-xl sticky top-0 z-40">
+    <div class="max-w-7xl mx-auto px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+      <!-- Brand Identity -->
+      <div class="flex items-center gap-3">
+        <div class="w-10 h-10 rounded-xl bg-gradient-to-br from-cyan-400 via-teal-400 to-emerald-500 flex items-center justify-center shadow-lg shadow-cyan-500/30 shrink-0">
+          <!-- Circuit Microchip SVG Icon -->
+          <svg class="w-6 h-6 text-slate-950" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+            <rect x="6" y="6" width="12" height="12" rx="2"></rect>
+            <path d="M9 1v5M15 1v5M9 18v5M15 18v5M1 9h5M1 15h5M18 9h5M18 15h5"></path>
+          </svg>
+        </div>
+        <div>
+          <div class="flex items-center gap-2">
+            <span class="font-extrabold tracking-tight text-base sm:text-lg text-white">ELECTRONICS CLUB</span>
+            <span class="text-[11px] font-mono uppercase px-2 py-0.5 rounded-full bg-cyan-500/15 text-cyan-300 border border-cyan-400/30 shadow-sm shadow-cyan-500/20">Live</span>
+          </div>
+          <p class="text-xs text-slate-400 hidden sm:block">Inauguration Day • Fastest Finger First Championship</p>
+        </div>
+      </div>
+
+      <!-- Sound Toggle, Connection Status & View Switcher -->
+      <div class="flex items-center gap-2 sm:gap-3">
+        <!-- Synthesized Web Audio Mute/Unmute Toggle -->
+        <button onclick="toggleSound()" id="sound-toggle-btn" title="Toggle Audio Effects"
+          class="flex items-center gap-1.5 text-xs font-mono px-2.5 py-1.5 rounded-lg bg-slate-900/90 hover:bg-slate-800 border border-slate-700/80 text-cyan-300 transition">
+          <span id="sound-icon">🔊</span>
+          <span id="sound-label" class="hidden md:inline">SFX On</span>
+        </button>
+
+        <div id="sync-badge" class="flex items-center gap-1.5 text-xs font-mono px-2.5 py-1.5 rounded-lg bg-slate-900/90 border border-slate-800 text-slate-400">
+          <span id="sync-dot" class="w-2 h-2 rounded-full bg-amber-400 animate-pulse"></span>
+          <span id="sync-text">Connecting...</span>
+        </div>
+
+        <!-- Subtle Role Badge (No public switcher tabs so students stay strictly on Player view) -->
+        <span id="active-role-pill" class="hidden text-[11px] font-mono uppercase tracking-wider px-2.5 py-1.5 rounded-lg bg-cyan-500/15 border border-cyan-400/30 text-cyan-300 font-bold">
+          HOST MODE
+        </span>
+      </div>
+    </div>
+  </header>
+
+  <!-- Main Content Container -->
+  <main class="relative z-10 flex-1 w-full max-w-7xl mx-auto px-4 py-6 flex flex-col">
+
+    <!-- ===================================================================== -->
+    <!-- 1. PARTICIPANT (MOBILE) VIEW                                          -->
+    <!-- ===================================================================== -->
+    <section id="view-player" class="hidden flex-1 flex flex-col max-w-xl mx-auto w-full">
+
+      <!-- Player State A: Registration / Join Card -->
+      <div id="player-join-card" class="my-auto glass-panel border border-cyan-500/25 rounded-3xl p-6 sm:p-8 shadow-2xl shadow-cyan-950/40">
+        <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-emerald-500/15 border border-emerald-400/30 text-emerald-300 text-xs font-mono mb-4">
+          <span class="w-2 h-2 rounded-full bg-emerald-400 animate-ping"></span> READY TO COMPETE
+        </div>
+        <h1 class="text-2xl sm:text-3xl font-extrabold text-white mb-2 tracking-tight">Join the Live Quiz</h1>
+        <p class="text-sm text-slate-300 mb-6 leading-relaxed">
+          Each question stays visible for <strong class="text-cyan-400">30 seconds</strong>. Options unlock after the first <strong class="text-amber-400">5 seconds</strong>. Fastest correct tap wins up to <strong class="text-emerald-400">1,000 pts</strong>!
+        </p>
+
+        <form id="join-form" class="space-y-4">
+          <div>
+            <label class="block text-xs font-semibold uppercase tracking-wider text-slate-400 mb-1.5">Full Name</label>
+            <input type="text" id="input-player-name" required maxlength="32" placeholder="e.g., Aarav Sharma"
+              class="w-full px-4 py-3.5 rounded-xl bg-slate-950/90 border border-slate-700 text-white placeholder-slate-500 focus:outline-none focus:border-cyan-400 focus:ring-2 focus:ring-cyan-400/25 text-base transition" />
+          </div>
+          <div>
+            <label class="block text-xs font-semibold uppercase tracking-wider text-slate-400 mb-1.5">Roll Number / Year & Branch</label>
+            <input type="text" id="input-player-roll" required maxlength="24" placeholder="e.g., 23K91A0412 • II ECE"
+              class="w-full px-4 py-3.5 rounded-xl bg-slate-950/90 border border-slate-700 text-white placeholder-slate-500 focus:outline-none focus:border-cyan-400 focus:ring-2 focus:ring-cyan-400/25 text-base font-mono transition" />
+          </div>
+          <button type="submit"
+            class="w-full py-4 rounded-xl bg-gradient-to-r from-cyan-400 via-teal-400 to-emerald-400 hover:brightness-110 text-slate-950 font-extrabold text-base tracking-wide shadow-lg shadow-cyan-500/30 transition-all active:scale-[0.98]">
+            ENTER ARENA →
+          </button>
+        </form>
+      </div>
+
+      <!-- Player State B: Active Session Wrapper -->
+      <div id="player-arena" class="hidden flex-1 flex flex-col gap-4">
+        <!-- Player Top Status Pill -->
+        <div class="glass-panel border border-cyan-500/20 rounded-2xl p-3.5 flex items-center justify-between gap-2 shadow-lg">
+          <div class="min-w-0 flex items-center gap-2.5">
+            <div class="w-9 h-9 rounded-xl bg-cyan-500/15 border border-cyan-400/30 flex items-center justify-center font-mono font-bold text-cyan-300 text-sm shrink-0">
+              ⚡
+            </div>
+            <div class="min-w-0">
+              <p id="player-badge-name" class="font-bold text-white truncate text-sm sm:text-base">Player Name</p>
+              <p id="player-badge-roll" class="text-xs font-mono text-slate-400 truncate">ROLL NO</p>
+            </div>
+          </div>
+          <div class="flex items-center gap-3 shrink-0">
+            <div class="text-right">
+              <p class="text-[10px] uppercase tracking-wider text-slate-400">Rank</p>
+              <p id="player-badge-rank" class="font-mono font-extrabold text-amber-400 text-base">#—</p>
+            </div>
+            <div class="h-7 w-px bg-slate-800"></div>
+            <div class="text-right">
+              <p class="text-[10px] uppercase tracking-wider text-slate-400">Score</p>
+              <p id="player-badge-score" class="font-mono font-extrabold text-cyan-400 text-base">0</p>
+            </div>
+          </div>
+        </div>
+
+        <!-- Lobby Waiting Screen -->
+        <div id="player-state-lobby" class="hidden my-auto glass-panel border border-cyan-500/25 rounded-3xl p-8 text-center shadow-2xl">
+          <div class="w-20 h-20 mx-auto mb-5 rounded-2xl bg-cyan-500/10 border border-cyan-400/40 flex items-center justify-center glow-cyan">
+            <svg class="w-10 h-10 text-cyan-400" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M8.288 15.038a5.25 5.25 0 017.424 0M5.106 11.856c3.807-3.808 9.98-3.808 13.788 0M1.924 8.674c5.565-5.565 14.587-5.565 20.152 0M12.53 18.22l-.53.53-.53-.53a.75.75 0 011.06 0z" />
+            </svg>
+          </div>
+          <h2 class="text-2xl font-extrabold text-white mb-2">Signal Locked In!</h2>
+          <p class="text-sm text-slate-300 mb-6 max-w-sm mx-auto">Watch the auditorium screen or keep your eyes right here. Question 1 launches momentarily.</p>
+          <div class="flex flex-col items-center gap-3">
+            <div class="inline-flex items-center gap-2.5 px-4 py-2.5 rounded-xl bg-slate-950/90 border border-cyan-500/30 text-xs font-mono text-cyan-300">
+              <span class="w-2 h-2 rounded-full bg-emerald-400 animate-ping"></span>
+              <span id="player-lobby-count">1 participant connected</span>
+            </div>
+            <button type="button" onclick="leavePlayerSession()"
+              class="text-xs font-mono text-slate-400 hover:text-rose-300 underline underline-offset-4 transition pt-1">
+              Not you? Switch Name / Re-register
+            </button>
+          </div>
+        </div>
+
+        <!-- Active Question Screen (0-5s Read Only -> 5-30s Question + Options -> 30s+ Result) -->
+        <div id="player-state-question" class="hidden flex-1 flex flex-col gap-4">
+          <!-- Circular SVG Countdown & Phase Header Card -->
+          <div class="glass-panel border border-slate-700/80 rounded-2xl p-4 flex items-center justify-between gap-4 shadow-lg">
+            <div class="min-w-0">
+              <div class="flex items-center gap-2 mb-1">
+                <span id="player-q-number" class="text-xs font-mono text-cyan-400 font-bold tracking-wider">QUESTION 1 OF 10</span>
+              </div>
+              <div id="player-phase-badge" class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-cyan-500/15 border border-cyan-400/30 text-cyan-300 text-xs font-mono font-bold">
+                <span>👀</span> <span id="player-phase-text">READ QUESTION</span>
+              </div>
+              <p id="player-bonus-hint" class="text-[11px] font-mono text-slate-400 mt-1.5">Options unlock in 5s...</p>
+            </div>
+
+            <!-- Dynamic Circular SVG Countdown Ring -->
+            <div id="player-ring-wrapper" class="relative w-16 h-16 shrink-0 flex items-center justify-center">
+              <svg class="w-16 h-16" viewBox="0 0 64 64">
+                <circle cx="32" cy="32" r="27" fill="none" stroke="rgba(30, 41, 59, 0.9)" stroke-width="5" />
+                <circle id="player-timer-ring" class="timer-ring-progress" cx="32" cy="32" r="27" fill="none"
+                  stroke="#06B6D4" stroke-width="5" stroke-linecap="round"
+                  stroke-dasharray="169.65" stroke-dashoffset="0" />
+              </svg>
+              <div class="absolute inset-0 flex flex-col items-center justify-center">
+                <span id="player-ring-sec" class="font-mono font-black text-base text-white leading-none">30</span>
+                <span class="text-[9px] font-mono text-slate-400 uppercase">sec</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- Question Text Card (Remains visible throughout all 30 seconds!) -->
+          <div class="glass-panel border border-cyan-500/25 rounded-2xl p-5 sm:p-6 shadow-xl relative overflow-hidden">
+            <div class="absolute top-0 left-0 right-0 h-0.5 bg-gradient-to-r from-cyan-400 via-emerald-400 to-amber-400 opacity-70"></div>
+            <p id="player-q-category" class="text-[11px] font-mono uppercase tracking-widest text-emerald-400 mb-2">DIGITAL ELECTRONICS</p>
+            <h2 id="player-q-text" class="text-lg sm:text-xl font-bold text-white leading-snug">
+              Question text loads here...
+            </h2>
+          </div>
+
+          <!-- Dramatic Flash Banner when Options Unlock at 5s -->
+          <div id="player-unlock-flash" class="hidden py-2 px-4 rounded-xl bg-gradient-to-r from-emerald-500/20 via-cyan-500/25 to-emerald-500/20 border border-emerald-400/50 text-center">
+            <span class="text-xs font-mono font-extrabold tracking-widest text-emerald-300 uppercase">⚡ OPTIONS UNLOCKED — TAP FAST! ⚡</span>
+          </div>
+
+          <!-- Phase 1 (0s - 5s): Reading Lock Notice -->
+          <div id="player-read-lock" class="glass-panel border border-cyan-500/35 rounded-2xl p-6 text-center my-auto glow-cyan">
+            <p class="text-xs font-mono uppercase tracking-widest text-cyan-300 mb-1">Get Your Finger Ready</p>
+            <p id="player-read-countdown" class="text-5xl font-mono font-black text-cyan-400 my-2">5</p>
+            <p class="text-sm text-slate-300">Options unlock right below when countdown hits zero!</p>
+          </div>
+
+          <!-- Phase 2 (5s - 30s): 4 Interactive Options (Rendered once per phase/state change!) -->
+          <div id="player-options-grid" class="hidden grid-cols-1 gap-3">
+            <!-- Buttons injected cleanly once per state change -->
+          </div>
+
+          <!-- Phase 2b: Locked Confirmation Banner after user taps -->
+          <div id="player-locked-banner" class="hidden glass-panel border border-cyan-400/45 rounded-2xl p-4 text-center animate-lock-burst">
+            <p class="text-sm font-extrabold text-cyan-300 flex items-center justify-center gap-2">
+              <span>⚡</span> Answer Locked In!
+            </p>
+            <p id="player-locked-time" class="text-xs font-mono text-slate-300 mt-1">Reaction Time: 1.24s • Waiting for 30s round end...</p>
+          </div>
+
+          <!-- Phase 3 (After 30s / Round Ended): Instant Feedback Card -->
+          <div id="player-round-result" class="hidden rounded-2xl p-5 border text-center animate-slide-up">
+            <div id="player-result-icon" class="text-3xl mb-1">🎯</div>
+            <h3 id="player-result-title" class="text-xl font-extrabold">Correct!</h3>
+            <p id="player-result-detail" class="text-sm font-mono mt-1">+942 pts • Reaction: 1.45s</p>
+            <p class="text-xs text-slate-400 mt-3">Look at the monitor for the Top 10 Leaderboard!</p>
+          </div>
+        </div>
+
+        <!-- Final Podium / Game Over Screen -->
+        <div id="player-state-finished" class="hidden my-auto glass-panel border border-amber-400/35 rounded-3xl p-8 text-center shadow-2xl">
+          <div class="text-5xl mb-3">🏆</div>
+          <p class="text-xs font-mono uppercase tracking-widest text-cyan-400 mb-1">Quiz Completed</p>
+          <h2 class="text-2xl sm:text-3xl font-black text-white mb-4">Final Standing</h2>
+          <div class="bg-slate-950/90 border border-slate-800 rounded-2xl p-5 mb-5">
+            <p class="text-xs text-slate-400 uppercase font-mono">Your Final Rank</p>
+            <p id="player-final-rank" class="text-4xl font-mono font-black text-amber-400 my-1">#1</p>
+            <p id="player-final-score" class="text-base font-mono text-emerald-400 font-bold">0 Points</p>
+          </div>
+          <p class="text-xs text-slate-400">Thank you for celebrating the Electronics Club Inauguration!</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===================================================================== -->
+    <!-- 2. MONITOR / PROJECTOR VIEW (AUDITORIUM BIG SCREEN)                   -->
+    <!-- ===================================================================== -->
+    <section id="view-monitor" class="hidden flex-1 flex flex-col gap-6">
+
+      <!-- Monitor Lobby: Big QR Code + Live Joined Roster -->
+      <div id="monitor-lobby" class="grid grid-cols-1 lg:grid-cols-12 gap-6 flex-1 items-stretch">
+        <!-- Left: QR Code Card -->
+        <div class="lg:col-span-5 glass-panel border border-cyan-500/25 rounded-3xl p-8 flex flex-col items-center justify-center text-center shadow-2xl">
+          <div class="flex flex-wrap items-center justify-center gap-2 mb-4">
+            <span class="px-3.5 py-1 rounded-full bg-cyan-500/15 border border-cyan-400/35 text-cyan-300 text-xs font-mono uppercase tracking-widest">
+              Scan to Join Live Quiz
+            </span>
+            <span id="monitor-room-badge" class="px-3 py-1 rounded-full bg-emerald-500/15 border border-emerald-400/35 text-emerald-300 text-xs font-mono font-bold">
+              ROOM: —
+            </span>
+          </div>
+          <div class="bg-white p-4 rounded-2xl shadow-xl shadow-cyan-500/20 mb-5">
+            <div id="monitor-qrcode"></div>
+          </div>
+          <p class="text-lg font-bold text-white mb-1">Point your camera at the QR code</p>
+          <p id="monitor-join-url" class="text-xs font-mono text-cyan-400 break-all bg-slate-950/90 px-3 py-2 rounded-xl border border-slate-800 mb-3 max-w-full"></p>
+          <button onclick="copyJoinLink()" class="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-slate-200 transition">
+            Copy Join Link
+          </button>
+        </div>
+
+        <!-- Right: Live Participants Wall -->
+        <div class="lg:col-span-7 glass-panel border border-slate-800 rounded-3xl p-8 flex flex-col">
+          <div class="flex items-center justify-between border-b border-slate-800 pb-4 mb-5">
+            <div>
+              <h2 class="text-2xl font-extrabold text-white">Joined Contenders</h2>
+              <p class="text-sm text-slate-400">Waiting for host to start the inauguration quiz...</p>
+            </div>
+            <div class="px-4 py-2 rounded-2xl bg-emerald-500/15 border border-emerald-400/35 text-emerald-400 font-mono font-extrabold text-2xl">
+              <span id="monitor-player-count">0</span>
+            </div>
+          </div>
+
+          <div id="monitor-player-grid" class="grid grid-cols-2 sm:grid-cols-3 gap-3 overflow-y-auto max-h-[420px] pr-1">
+            <!-- Player badges populate here -->
+          </div>
+        </div>
+      </div>
+
+      <!-- Monitor Active Question & Live Leaderboard -->
+      <div id="monitor-active" class="hidden grid-cols-1 lg:grid-cols-12 gap-6 flex-1">
+        <!-- Left 7 Cols: Question Stage -->
+        <div class="lg:col-span-7 glass-panel border border-cyan-500/20 rounded-3xl p-8 flex flex-col justify-between shadow-2xl">
+          <div>
+            <!-- Header Row with Circular SVG Timer -->
+            <div class="flex items-center justify-between gap-4 mb-6">
+              <div>
+                <span id="monitor-q-badge" class="inline-block px-3.5 py-1.5 rounded-xl bg-cyan-500/15 border border-cyan-400/30 text-cyan-300 font-mono font-bold text-sm mb-2">
+                  QUESTION 1 / 10
+                </span>
+                <div class="flex items-center gap-2">
+                  <span id="monitor-answered-pill" class="text-xs font-mono text-slate-300 bg-slate-950/90 px-3 py-1.5 rounded-xl border border-slate-800">
+                    0 / 0 Answered
+                  </span>
+                </div>
+              </div>
+
+              <!-- Projector Circular SVG Timer -->
+              <div id="monitor-ring-wrapper" class="relative w-20 h-20 shrink-0 flex items-center justify-center">
+                <svg class="w-20 h-20" viewBox="0 0 80 80">
+                  <circle cx="40" cy="40" r="34" fill="none" stroke="rgba(30, 41, 59, 0.9)" stroke-width="6" />
+                  <circle id="monitor-timer-ring" class="timer-ring-progress" cx="40" cy="40" r="34" fill="none"
+                    stroke="#06B6D4" stroke-width="6" stroke-linecap="round"
+                    stroke-dasharray="213.63" stroke-dashoffset="0" />
+                </svg>
+                <div class="absolute inset-0 flex flex-col items-center justify-center">
+                  <span id="monitor-timer-pill" class="font-mono font-black text-xl text-white leading-none">30</span>
+                  <span class="text-[10px] font-mono text-slate-400 uppercase">sec</span>
+                </div>
+              </div>
+            </div>
+
+            <!-- Question Text -->
+            <p id="monitor-q-category" class="text-xs font-mono uppercase tracking-widest text-emerald-400 mb-2">CATEGORY</p>
+            <h2 id="monitor-q-text" class="text-2xl sm:text-3xl font-extrabold text-white leading-snug mb-6">
+              Question text...
+            </h2>
+
+            <!-- 0-5s Reading Notice on Projector -->
+            <div id="monitor-read-notice" class="p-6 rounded-2xl bg-cyan-500/10 border border-cyan-400/35 text-center glow-cyan">
+              <p class="text-cyan-300 font-mono font-bold text-lg">
+                👀 READING PHASE — OPTIONS REVEAL IN <span id="monitor-read-sec" class="text-3xl font-black text-white">5</span>s
+              </p>
+            </div>
+
+            <!-- 5-30s Options Display on Projector -->
+            <div id="monitor-options-grid" class="hidden grid-cols-1 sm:grid-cols-2 gap-4">
+              <!-- Options rendered dynamically -->
+            </div>
+          </div>
+
+          <!-- Fastest Responder Callout (Shown after 30s round completes) -->
+          <div id="monitor-fastest-banner" class="hidden mt-6 p-4 rounded-2xl bg-gradient-to-r from-amber-500/20 via-emerald-500/20 to-cyan-500/20 border border-amber-400/45 flex items-center justify-between animate-slide-up">
+            <div class="flex items-center gap-3">
+              <span class="text-3xl">⚡</span>
+              <div>
+                <p class="text-xs font-mono uppercase tracking-wider text-amber-300">Fastest Finger This Round</p>
+                <p id="monitor-fastest-name" class="text-lg font-extrabold text-white">—</p>
+              </div>
+            </div>
+            <div class="text-right font-mono">
+              <p id="monitor-fastest-time" class="text-xl font-black text-emerald-400">0.00s</p>
+              <p id="monitor-fastest-pts" class="text-xs text-slate-300">+0 pts</p>
+            </div>
+          </div>
+        </div>
+
+        <!-- Right 5 Cols: Live Top 10 Leaderboard -->
+        <div class="lg:col-span-5 glass-panel border border-slate-800 rounded-3xl p-6 sm:p-8 flex flex-col">
+          <div class="flex items-center justify-between border-b border-slate-800 pb-4 mb-4">
+            <h3 class="text-xl font-extrabold text-white flex items-center gap-2">
+              <span>🏆</span> Live Top 10 Leaderboard
+            </h3>
+            <span class="text-xs font-mono text-slate-400">CUMULATIVE</span>
+          </div>
+          <div id="monitor-leaderboard-list" class="flex-1 space-y-2.5 overflow-y-auto max-h-[480px] pr-1">
+            <!-- Top 10 rows rendered dynamically -->
+          </div>
+        </div>
+      </div>
+
+      <!-- Monitor Final Podium -->
+      <div id="monitor-podium" class="hidden flex-1 glass-panel border border-amber-400/30 rounded-3xl p-8 sm:p-12 flex flex-col items-center justify-center text-center shadow-2xl">
+        <span class="px-4 py-1.5 rounded-full bg-amber-500/15 border border-amber-400/35 text-amber-300 font-mono text-xs uppercase tracking-widest mb-3">
+          Electronics Club Inauguration Champions
+        </span>
+        <h2 class="text-3xl sm:text-5xl font-black text-white mb-10">Final Winners Podium</h2>
+
+        <div id="monitor-podium-cards" class="grid grid-cols-1 md:grid-cols-3 gap-6 w-full max-w-4xl items-end mb-8">
+          <!-- Top 3 cards -->
+        </div>
+
+        <div id="monitor-runnerups" class="w-full max-w-3xl space-y-2 text-left">
+          <!-- Ranks 4-10 -->
+        </div>
+      </div>
+    </section>
+
+    <!-- ===================================================================== -->
+    <!-- 3. HOST / ADMIN CONTROL PANEL                                         -->
+    <!-- ===================================================================== -->
+    <section id="view-admin" class="hidden flex-1 flex flex-col gap-6">
+
+      <!-- PIN Gate (Create Custom PIN on First Launch, or Verify Existing PIN) -->
+      <div id="admin-pin-gate" class="my-auto max-w-md mx-auto w-full glass-panel border border-cyan-500/25 rounded-3xl p-8 text-center shadow-2xl">
+        <div class="w-12 h-12 mx-auto mb-4 rounded-xl bg-cyan-500/15 border border-cyan-400/35 flex items-center justify-center text-cyan-400 text-xl">
+          🔐
+        </div>
+        <h2 id="admin-gate-title" class="text-xl font-extrabold text-white mb-1">Host Control Access</h2>
+        <p id="admin-gate-subtitle" class="text-xs text-slate-400 mb-5">Set a private organizer PIN (minimum 4 characters) to lock this host station.</p>
+        <form id="admin-pin-form" class="space-y-3">
+          <input type="password" id="admin-pin-input" minlength="4" maxlength="16" required placeholder="Enter Private Host PIN"
+            class="w-full px-4 py-3 rounded-xl bg-slate-950/90 border border-slate-700 text-center font-mono text-lg tracking-widest text-white focus:outline-none focus:border-cyan-400" />
+          <button type="submit" id="admin-pin-submit-btn" class="w-full py-3 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-extrabold text-sm">
+            SET PIN & UNLOCK HOST
+          </button>
+        </form>
+      </div>
+
+      <!-- Unlocked Admin Dashboard -->
+      <div id="admin-dashboard" class="hidden flex-1 flex flex-col gap-6">
+        <!-- Live Stage Controls -->
+        <div class="glass-panel border border-slate-800 rounded-2xl p-6">
+          <div class="flex flex-wrap items-center justify-between gap-4 border-b border-slate-800 pb-4 mb-5">
+            <div>
+              <h2 class="text-xl font-extrabold text-white">Live Stage Controller</h2>
+              <p id="admin-status-summary" class="text-xs font-mono text-cyan-400 mt-0.5">Status: LOBBY • 0 Players Joined • 10 Questions Loaded</p>
+            </div>
+            <div class="flex flex-wrap items-center gap-2">
+              <span id="admin-room-pill" class="px-3.5 py-2 rounded-xl bg-emerald-500/15 border border-emerald-500/40 text-emerald-300 text-xs font-mono font-bold">
+                📡 Room: —
+              </span>
+              <button onclick="openMonitorWindow()" class="px-3.5 py-2 rounded-xl bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-400/40 text-cyan-300 text-xs font-bold transition">
+                🖥️ Open Projector Monitor
+              </button>
+              <button onclick="copyMonitorLink()" class="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-xs font-bold transition">
+                📋 Copy Monitor URL
+              </button>
+              <button onclick="simulateBots()" class="px-3.5 py-2 rounded-xl bg-purple-500/20 hover:bg-purple-500/30 border border-purple-500/40 text-purple-300 text-xs font-bold transition">
+                🤖 Simulate 5 Players
+              </button>
+              <button onclick="resetEntireQuiz()" class="px-3.5 py-2 rounded-xl bg-rose-500/20 hover:bg-rose-500/30 border border-rose-500/40 text-rose-300 text-xs font-bold transition">
+                ↺ Reset Game
+              </button>
+            </div>
+          </div>
+
+          <!-- Primary Flow Action Buttons -->
+          <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+            <button onclick="hostStartQuestion(0)" id="btn-host-start"
+              class="py-4 px-5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold text-sm shadow-lg shadow-emerald-500/20 transition">
+              ▶ Start Quiz (Q1)
+            </button>
+            <button onclick="hostNextQuestion()" id="btn-host-next"
+              class="py-4 px-5 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-extrabold text-sm shadow-lg shadow-cyan-500/20 transition">
+              ⏭ Launch Next Question
+            </button>
+            <button onclick="hostForceEndRound()" id="btn-host-end-round"
+              class="py-4 px-5 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/40 text-amber-300 font-bold text-sm transition">
+              ⏹ End Current 30s Early
+            </button>
+            <button onclick="hostFinishQuiz()" id="btn-host-podium"
+              class="py-4 px-5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-white font-bold text-sm transition">
+              🏆 Show Final Podium
+            </button>
+          </div>
+        </div>
+
+        <!-- Question Bank Manager -->
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+          <!-- Add / Edit Question Form -->
+          <div class="lg:col-span-5 glass-panel border border-slate-800 rounded-2xl p-6">
+            <h3 class="text-lg font-extrabold text-white mb-4">Add New Electronics Question</h3>
+            <form id="add-question-form" class="space-y-3">
+              <div>
+                <label class="block text-xs font-semibold text-slate-400 mb-1">Topic / Category</label>
+                <input type="text" id="new-q-category" required placeholder="e.g., Embedded Systems / VLSI"
+                  class="w-full px-3.5 py-2.5 rounded-xl bg-slate-950/90 border border-slate-700 text-sm text-white" />
+              </div>
+              <div>
+                <label class="block text-xs font-semibold text-slate-400 mb-1">Question Prompt</label>
+                <textarea id="new-q-text" rows="2" required placeholder="Enter your electronics question..."
+                  class="w-full px-3.5 py-2.5 rounded-xl bg-slate-950/90 border border-slate-700 text-sm text-white"></textarea>
+              </div>
+              <div class="grid grid-cols-2 gap-2.5">
+                <input type="text" id="new-q-opt0" required placeholder="Option A" class="px-3 py-2 rounded-xl bg-slate-950/90 border border-slate-700 text-sm text-white" />
+                <input type="text" id="new-q-opt1" required placeholder="Option B" class="px-3 py-2 rounded-xl bg-slate-950/90 border border-slate-700 text-sm text-white" />
+                <input type="text" id="new-q-opt2" required placeholder="Option C" class="px-3 py-2 rounded-xl bg-slate-950/90 border border-slate-700 text-sm text-white" />
+                <input type="text" id="new-q-opt3" required placeholder="Option D" class="px-3 py-2 rounded-xl bg-slate-950/90 border border-slate-700 text-sm text-white" />
+              </div>
+              <div>
+                <label class="block text-xs font-semibold text-slate-400 mb-1">Correct Option</label>
+                <select id="new-q-correct" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-950/90 border border-slate-700 text-sm text-white">
+                  <option value="0">Option A</option>
+                  <option value="1">Option B</option>
+                  <option value="2">Option C</option>
+                  <option value="3">Option D</option>
+                </select>
+              </div>
+              <button type="submit" class="w-full py-3 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold text-sm transition">
+                + Add Question to Deck
+              </button>
+            </form>
+          </div>
+
+          <!-- Active Question Deck List -->
+          <div class="lg:col-span-7 glass-panel border border-slate-800 rounded-2xl p-6 flex flex-col">
+            <div class="flex items-center justify-between mb-4">
+              <h3 class="text-lg font-extrabold text-white">Loaded Question Deck (<span id="deck-count">10</span>)</h3>
+              <button onclick="restoreDefaultQuestions()" class="text-xs font-mono text-cyan-400 hover:underline">Restore Default 10 ECE Questions</button>
+            </div>
+            <div id="admin-question-list" class="space-y-3 overflow-y-auto max-h-[460px] pr-1">
+              <!-- Question cards rendered dynamically -->
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+  </main>
+
+  <!-- ======================================================================= -->
+  <!-- ZERO-CONFIG REAL-TIME SOCKET.IO QUIZ ENGINE                             -->
+  <!-- ======================================================================= -->
+  <script>
+    // -------------------------------------------------------------------------
+    // 1. CONSTANTS, STORAGE KEYS & DEFAULT QUESTION BANK
+    // -------------------------------------------------------------------------
+    const READ_PHASE_MS = 5000;
+    const ANSWER_PHASE_MS = 25000;
+    const TOTAL_QUESTION_MS = READ_PHASE_MS + ANSWER_PHASE_MS;
+
+    const STORAGE_KEY_STATE = 'ec_quiz_game_state_v3';
+    const STORAGE_KEY_PLAYERS = 'ec_quiz_players_v3';
+    const STORAGE_KEY_PLAYER_ID = 'ec_quiz_my_player_id_v3';
+    const STORAGE_KEY_ADMIN_PIN = 'ec_quiz_admin_pin_v3';
+    const STORAGE_KEY_SOUND = 'ec_quiz_sound_enabled_v3';
+
+    const DEFAULT_QUESTIONS = [
+      {
+        category: 'SEMICONDUCTORS',
+        text: 'Which semiconductor material has a wider bandgap (~1.42 eV) and higher electron mobility than Silicon, making it ideal for RF & microwave devices?',
+        options: ['Germanium (Ge)', 'Gallium Arsenide (GaAs)', 'Indium Antimonide (InSb)', 'Selenium (Se)'],
+        correctIndex: 1
+      },
+      {
+        category: 'DIGITAL LOGIC',
+        text: 'Which logic gate outputs HIGH (1) if and only if an odd number of its inputs are HIGH?',
+        options: ['XNOR Gate', 'NAND Gate', 'XOR Gate', 'NOR Gate'],
+        correctIndex: 2
+      },
+      {
+        category: 'CIRCUIT THEORY',
+        text: 'At resonance in a series RLC circuit, what is the phase angle between the applied voltage and the circuit current?',
+        options: ['90° leading', '90° lagging', '180° out of phase', '0° (in phase)'],
+        correctIndex: 3
+      },
+      {
+        category: 'EMBEDDED SYSTEMS',
+        text: 'Which serial communication protocol uses only two bidirectional open-drain lines named SDA and SCL?',
+        options: ['SPI', 'UART', 'I2C', 'CAN'],
+        correctIndex: 2
+      },
+      {
+        category: 'ANALOG ELECTRONICS',
+        text: 'In an ideal operational amplifier (Op-Amp), what is the differential input voltage between the inverting and non-inverting terminals under negative feedback?',
+        options: ['0 V (Virtual Short)', 'Vcc / 2', '0.7 V', 'Equal to Vout'],
+        correctIndex: 0
+      },
+      {
+        category: 'SIGNAL PROCESSING',
+        text: 'According to the Nyquist-Shannon sampling theorem, to avoid aliasing, the sampling frequency must be at least:',
+        options: ['Equal to the signal bandwidth', 'Twice the highest frequency component', 'Half the carrier frequency', 'Ten times the fundamental frequency'],
+        correctIndex: 1
+      },
+      {
+        category: 'POWER ELECTRONICS',
+        text: 'Which power semiconductor device combines the high input impedance of a MOSFET with the low on-state conduction loss of a BJT?',
+        options: ['TRIAC', 'SCR (Thyristor)', 'IGBT', 'Zener Diode'],
+        correctIndex: 2
+      },
+      {
+        category: 'MICROCONTROLLERS',
+        text: 'Which technique varies the duty cycle of a digital square wave to control average analog power delivered to a load?',
+        options: ['PCM (Pulse Code Modulation)', 'PWM (Pulse Width Modulation)', 'FSK (Frequency Shift Keying)', 'ASK (Amplitude Shift Keying)'],
+        correctIndex: 1
+      },
+      {
+        category: 'COMMUNICATION SYSTEMS',
+        text: 'What does a decibel value of +3 dB approximately represent in terms of power ratio?',
+        options: ['10× power increase', '3× power increase', '2× (doubling) power', '1.414× power increase'],
+        correctIndex: 2
+      },
+      {
+        category: 'PASSIVE COMPONENTS',
+        text: 'A standard 4-band resistor with color bands Yellow, Violet, Red, and Gold has what resistance value?',
+        options: ['4.7 kΩ ±5%', '47 kΩ ±5%', '470 Ω ±5%', '4.7 MΩ ±10%'],
+        correctIndex: 0
+      }
+    ];
+
+    // -------------------------------------------------------------------------
+    // 2. CORE RUNTIME STATE
+    // -------------------------------------------------------------------------
+    let currentRole = 'player';
+    let isAdminUnlocked = false;
+    let myPlayerId = localStorage.getItem(STORAGE_KEY_PLAYER_ID) || null;
+    let submittingAnswerLock = false;
+
+    let gameState = {
+      status: 'lobby', // 'lobby' | 'question' | 'finished'
+      currentQuestionIndex: 0,
+      questionStartTime: null,
+      forcedEndAt: null,
+      questions: [...DEFAULT_QUESTIONS]
+    };
+
+    let playersMap = {};
+
+    // -------------------------------------------------------------------------
+    // 3. TOAST NOTIFICATIONS (REPLACES ALERT/CONFIRM)
+    // -------------------------------------------------------------------------
+    function showToast(message, type = 'info') {
+      const container = document.getElementById('toast-container');
+      if (!container) return;
+      const colors = {
+        success: 'border-emerald-400/50 bg-slate-900/95 text-emerald-300',
+        error: 'border-rose-400/50 bg-slate-900/95 text-rose-300',
+        warn: 'border-amber-400/50 bg-slate-900/95 text-amber-300',
+        info: 'border-cyan-400/50 bg-slate-900/95 text-cyan-300'
+      };
+      const toast = document.createElement('div');
+      toast.className = `pointer-events-auto px-4 py-3 rounded-xl border text-xs font-mono shadow-xl animate-slide-up ${colors[type] || colors.info}`;
+      toast.textContent = message;
+      container.appendChild(toast);
+      setTimeout(() => {
+        toast.style.opacity = '0';
+        toast.style.transition = 'opacity 0.25s ease';
+        setTimeout(() => toast.remove(), 260);
+      }, 3000);
+    }
+
+    // -------------------------------------------------------------------------
+    // 4. SYNTHESIZED WEB AUDIO SOUND EFFECTS
+    // -------------------------------------------------------------------------
+    let audioCtx = null;
+    let soundEnabled = localStorage.getItem(STORAGE_KEY_SOUND) !== 'false';
+
+    function getAudioCtx() {
+      if (!audioCtx && (window.AudioContext || window.webkitAudioContext)) {
+        audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      }
+      if (audioCtx && audioCtx.state === 'suspended') {
+        audioCtx.resume().catch(() => {});
+      }
+      return audioCtx;
+    }
+
+    function updateSoundToggleUI() {
+      const iconEl = document.getElementById('sound-icon');
+      const labelEl = document.getElementById('sound-label');
+      if (iconEl) iconEl.textContent = soundEnabled ? '🔊' : '🔇';
+      if (labelEl) labelEl.textContent = soundEnabled ? 'SFX On' : 'Muted';
+    }
+
+    window.toggleSound = function () {
+      soundEnabled = !soundEnabled;
+      localStorage.setItem(STORAGE_KEY_SOUND, String(soundEnabled));
+      updateSoundToggleUI();
+      if (soundEnabled) {
+        getAudioCtx();
+        playSfxLockIn();
+      }
+    };
+
+    function playTone(freq, duration = 0.12, type = 'sine', volume = 0.12) {
+      if (!soundEnabled) return;
+      try {
+        const ctx = getAudioCtx();
+        if (!ctx) return;
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = type;
+        osc.frequency.setValueAtTime(freq, ctx.currentTime);
+        gain.gain.setValueAtTime(volume, ctx.currentTime);
+        gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + duration);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start();
+        osc.stop(ctx.currentTime + duration);
+      } catch (_) {}
+    }
+
+    function playSfxUnlock() {
+      playTone(587.33, 0.1, 'triangle', 0.14);
+      setTimeout(() => playTone(880, 0.16, 'triangle', 0.16), 80);
+    }
+
+    function playSfxLockIn() {
+      playTone(740, 0.09, 'sine', 0.14);
+    }
+
+    function playSfxTick() {
+      playTone(520, 0.05, 'square', 0.06);
+    }
+
+    function playSfxCorrect() {
+      playTone(523.25, 0.1, 'triangle', 0.15);
+      setTimeout(() => playTone(659.25, 0.1, 'triangle', 0.15), 90);
+      setTimeout(() => playTone(783.99, 0.22, 'triangle', 0.18), 180);
+    }
+
+    function playSfxWrong() {
+      playTone(240, 0.16, 'sawtooth', 0.1);
+      setTimeout(() => playTone(185, 0.22, 'sawtooth', 0.1), 130);
+    }
+
+    // -------------------------------------------------------------------------
+    // 5. NATIVE SOCKET.IO REAL-TIME SERVER ENGINE (PORT 443 HTTPS)
+    // -------------------------------------------------------------------------
+    let socket = null;
+    let activeRoomCode = 'LIVE';
+    const broadcastChannel = ('BroadcastChannel' in window) ? new BroadcastChannel('ec_live_quiz_channel') : null;
+
+    function setSyncBadge(state, label) {
+      const dot = document.getElementById('sync-dot');
+      const text = document.getElementById('sync-text');
+      if (!dot || !text) return;
+      text.textContent = label;
+      if (state === 'live') {
+        dot.className = 'w-2 h-2 rounded-full bg-emerald-400';
+      } else if (state === 'error') {
+        dot.className = 'w-2 h-2 rounded-full bg-rose-500';
+      } else {
+        dot.className = 'w-2 h-2 rounded-full bg-amber-400 animate-pulse';
+      }
+    }
+
+    function saveLocalSnapshot() {
+      try {
+        localStorage.setItem(STORAGE_KEY_STATE, JSON.stringify(gameState));
+        localStorage.setItem(STORAGE_KEY_PLAYERS, JSON.stringify(playersMap));
+      } catch (_) {}
+    }
+
+    function loadLocalSnapshot() {
+      try {
+        const rawState = localStorage.getItem(STORAGE_KEY_STATE);
+        const rawPlayers = localStorage.getItem(STORAGE_KEY_PLAYERS);
+        if (rawState) {
+          const parsed = JSON.parse(rawState);
+          if (parsed && Array.isArray(parsed.questions) && parsed.questions.length > 0) {
+            gameState = parsed;
+          }
+        }
+        if (rawPlayers) {
+          playersMap = JSON.parse(rawPlayers) || {};
+        }
+      } catch (_) {}
+    }
+
+    function broadcastFullStateFromHost() {
+      saveLocalSnapshot();
+      if (socket && socket.connected) {
+        socket.emit('host_update_state', gameState);
+      }
+      if (broadcastChannel) {
+        broadcastChannel.postMessage({ type: 'SYNC_STATE', gameState, playersMap });
+      }
+      onStateUpdated();
+    }
+
+    function sendActionToHost(actionPayload) {
+      if (socket && socket.connected) {
+        if (actionPayload.type === 'JOIN_PLAYER' && actionPayload.player) {
+          socket.emit('join_player', actionPayload.player);
+        } else if (actionPayload.type === 'LEAVE_PLAYER' && actionPayload.playerId) {
+          socket.emit('leave_player', actionPayload.playerId);
+        } else if (actionPayload.type === 'SUBMIT_ANSWER') {
+          socket.emit('submit_answer', actionPayload);
+        }
+      }
+      if (broadcastChannel) broadcastChannel.postMessage(actionPayload);
+    }
+
+    function initBackend() {
+      loadLocalSnapshot();
+      const roomPill = document.getElementById('admin-room-pill');
+      if (roomPill) roomPill.textContent = '📡 Server: LIVE';
+
+      if (typeof io !== 'undefined') {
+        setSyncBadge('connecting', 'Connecting Server...');
+        socket = io({ transports: ['websocket', 'polling'] });
+
+        socket.on('connect', () => {
+          setSyncBadge('live', 'Server Live');
+          if (currentRole === 'admin') {
+            socket.emit('host_update_state', gameState);
+          } else if (myPlayerId && playersMap[myPlayerId]) {
+            socket.emit('join_player', playersMap[myPlayerId]);
+          }
+        });
+
+        socket.on('sync_state', (payload) => {
+          if (!payload) return;
+          if (payload.gameState && Array.isArray(payload.gameState.questions) && payload.gameState.questions.length > 0) {
+            if (currentRole !== 'admin') {
+              gameState = payload.gameState;
+            }
+          }
+          if (payload.playersMap) {
+            const localMe = myPlayerId ? playersMap[myPlayerId] : null;
+            playersMap = payload.playersMap;
+            if (localMe && !playersMap[myPlayerId]) {
+              playersMap[myPlayerId] = localMe;
+              socket.emit('join_player', localMe);
+            }
+          }
+          saveLocalSnapshot();
+          onStateUpdated();
+        });
+
+        socket.on('disconnect', () => {
+          setSyncBadge('connecting', 'Reconnecting...');
+        });
+      } else {
+        setSyncBadge('local', 'Local Preview');
+      }
+
+      onStateUpdated();
+    }
+
+    // -------------------------------------------------------------------------
+    // 6. ROLE / VIEW NAVIGATION & QR CODE SETUP
+    // -------------------------------------------------------------------------
+    let qrGenerated = false;
+    let isStudentLockedDevice = false;
+
+    function buildStudentJoinUrl() {
+      const baseUrl = window.location.origin + window.location.pathname;
+      if (activeRoomCode) {
+        return `${baseUrl}?room=${encodeURIComponent(activeRoomCode)}`;
+      }
+      return baseUrl;
+    }
+
+    function buildMonitorUrl() {
+      const baseUrl = window.location.origin + window.location.pathname;
+      const roomPart = activeRoomCode ? `&room=${encodeURIComponent(activeRoomCode)}` : '';
+      return `${baseUrl}?role=monitor${roomPart}`;
+    }
+
+    window.openMonitorWindow = function () {
+      window.open(buildMonitorUrl(), '_blank');
+    };
+
+    window.copyMonitorLink = function () {
+      const monitorUrl = buildMonitorUrl();
+      const tempInput = document.createElement('input');
+      tempInput.value = monitorUrl;
+      document.body.appendChild(tempInput);
+      tempInput.select();
+      document.execCommand('copy');
+      document.body.removeChild(tempInput);
+      showToast('Projector Monitor URL copied!', 'success');
+    };
+
+    window.copyJoinLink = function () {
+      const joinUrl = buildStudentJoinUrl();
+      const tempInput = document.createElement('input');
+      tempInput.value = joinUrl;
+      document.body.appendChild(tempInput);
+      tempInput.select();
+      document.execCommand('copy');
+      document.body.removeChild(tempInput);
+      showToast('Student Join URL copied!', 'success');
+    };
+
+    window.switchRole = function (role) {
+      // Strictly lock student devices out of Monitor/Host views
+      if (isStudentLockedDevice && role !== 'player') {
+        role = 'player';
+      }
+
+      currentRole = role;
+      ['player', 'monitor', 'admin'].forEach((r) => {
+        const viewEl = document.getElementById(`view-${r}`);
+        if (viewEl) viewEl.classList.toggle('hidden', r !== role);
+      });
+
+      const rolePill = document.getElementById('active-role-pill');
+      if (rolePill) {
+        if (role === 'admin') {
+          rolePill.textContent = '🔐 HOST STATION';
+          rolePill.classList.remove('hidden');
+        } else if (role === 'monitor') {
+          rolePill.textContent = '🖥️ PROJECTOR MONITOR';
+          rolePill.classList.remove('hidden');
+        } else {
+          rolePill.classList.add('hidden');
+        }
+      }
+
+      if (role === 'monitor') {
+        ensureMonitorQRCode();
+      }
+      if (role === 'admin') {
+        refreshAdminPinGateUI();
+      }
+      onStateUpdated();
+    };
+
+    function ensureMonitorQRCode() {
+      const qrContainer = document.getElementById('monitor-qrcode');
+      const urlText = document.getElementById('monitor-join-url');
+      const roomBadge = document.getElementById('monitor-room-badge');
+      const joinUrl = buildStudentJoinUrl();
+
+      if (urlText) urlText.textContent = joinUrl;
+      if (roomBadge) roomBadge.textContent = `ROOM: ${activeRoomCode || 'LOCAL'}`;
+
+      if (!qrGenerated && qrContainer && typeof QRCode !== 'undefined') {
+        qrContainer.innerHTML = '';
+        new QRCode(qrContainer, {
+          text: joinUrl,
+          width: 220,
+          height: 220,
+          colorDark: '#050811',
+          colorLight: '#ffffff',
+          correctLevel: QRCode.CorrectLevel.M
+        });
+        qrGenerated = true;
+      }
+    }
+
+    // -------------------------------------------------------------------------
+    // 7. TIMING & SCORING HELPERS (SPOILER-FREE DURING ACTIVE 30S)
+    // -------------------------------------------------------------------------
+    function getRoundTiming() {
+      if (gameState.status !== 'question' || !gameState.questionStartTime) {
+        return { phase: 'idle', elapsedMs: 0, remainingSec: 30, readRemainingSec: 5, isRoundOver: false };
+      }
+      const now = Date.now();
+      const effectiveNow = gameState.forcedEndAt ? Math.max(now, gameState.questionStartTime + TOTAL_QUESTION_MS) : now;
+      const elapsedMs = Math.max(0, effectiveNow - gameState.questionStartTime);
+
+      if (elapsedMs < READ_PHASE_MS) {
+        const readRem = Math.ceil((READ_PHASE_MS - elapsedMs) / 1000);
+        const totalRem = Math.ceil((TOTAL_QUESTION_MS - elapsedMs) / 1000);
+        return { phase: 'reading', elapsedMs, remainingSec: totalRem, readRemainingSec: readRem, isRoundOver: false };
+      }
+      if (elapsedMs < TOTAL_QUESTION_MS) {
+        const totalRem = Math.ceil((TOTAL_QUESTION_MS - elapsedMs) / 1000);
+        return { phase: 'answering', elapsedMs, remainingSec: totalRem, readRemainingSec: 0, isRoundOver: false };
+      }
+      return { phase: 'revealed', elapsedMs: TOTAL_QUESTION_MS, remainingSec: 0, readRemainingSec: 0, isRoundOver: true };
+    }
+
+    // Excludes active question points until the 30s round ends so score doesn't spoil correctness
+    function getEffectivePlayerScore(player) {
+      if (!player) return 0;
+      const answers = player.answers || {};
+      const timing = getRoundTiming();
+      const activeQ = gameState.currentQuestionIndex;
+      const hideActiveRoundPoints = gameState.status === 'question' && !timing.isRoundOver;
+
+      return Object.entries(answers).reduce((total, [qIdxStr, ans]) => {
+        if (hideActiveRoundPoints && Number(qIdxStr) === Number(activeQ)) {
+          return total;
+        }
+        return total + (ans.points || 0);
+      }, 0);
+    }
+
+    function getSortedLeaderboard() {
+      return Object.values(playersMap)
+        .map((p) => ({
+          ...p,
+          displayScore: getEffectivePlayerScore(p)
+        }))
+        .sort((a, b) => b.displayScore - a.displayScore || a.name.localeCompare(b.name));
+    }
+
+    // -------------------------------------------------------------------------
+    // 8. PARTICIPANT INTERACTIONS & RENDERING
+    // -------------------------------------------------------------------------
+    document.getElementById('join-form')?.addEventListener('submit', (e) => {
+      e.preventDefault();
+      getAudioCtx();
+      const name = document.getElementById('input-player-name').value.trim();
+      const roll = document.getElementById('input-player-roll').value.trim().toUpperCase();
+      if (!name || !roll) return;
+
+      if (!myPlayerId) {
+        myPlayerId = 'p_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 6);
+        localStorage.setItem(STORAGE_KEY_PLAYER_ID, myPlayerId);
+      }
+
+      const playerObj = {
+        id: myPlayerId,
+        name,
+        roll,
+        score: playersMap[myPlayerId]?.score || 0,
+        answers: playersMap[myPlayerId]?.answers || {}
+      };
+      playersMap[myPlayerId] = playerObj;
+      saveLocalSnapshot();
+      sendActionToHost({ type: 'JOIN_PLAYER', player: playerObj });
+      playSfxLockIn();
+      showToast(`Welcome, ${name}!`, 'success');
+      onStateUpdated();
+    });
+
+    window.leavePlayerSession = function () {
+      if (myPlayerId) {
+        sendActionToHost({ type: 'LEAVE_PLAYER', playerId: myPlayerId });
+        delete playersMap[myPlayerId];
+      }
+      myPlayerId = null;
+      localStorage.removeItem(STORAGE_KEY_PLAYER_ID);
+      saveLocalSnapshot();
+      showToast('Session cleared. Enter your details to re-join.', 'info');
+      onStateUpdated();
+    };
+
+    function submitPlayerChoice(choiceIdx) {
+      if (submittingAnswerLock) return;
+      const timing = getRoundTiming();
+      if (gameState.status !== 'question' || timing.phase !== 'answering') return;
+
+      const qIdx = gameState.currentQuestionIndex;
+      const me = playersMap[myPlayerId];
+      if (!me) return;
+      if (me.answers && me.answers[qIdx]) return;
+
+      submittingAnswerLock = true;
+      const reactionMs = Math.max(50, Math.min(ANSWER_PHASE_MS, timing.elapsedMs - READ_PHASE_MS));
+      const question = gameState.questions[qIdx];
+      const isCorrect = Number(choiceIdx) === Number(question.correctIndex);
+      const points = isCorrect ? Math.round(1000 * (1 - reactionMs / (2 * ANSWER_PHASE_MS))) : 0;
+
+      if (!me.answers) me.answers = {};
+      me.answers[qIdx] = { choice: Number(choiceIdx), reactionMs, points, isCorrect };
+      me.score = Object.values(me.answers).reduce((sum, a) => sum + (a.points || 0), 0);
+
+      saveLocalSnapshot();
+      playSfxLockIn();
+      sendActionToHost({
+        type: 'SUBMIT_ANSWER',
+        playerId: myPlayerId,
+        qIdx,
+        choice: Number(choiceIdx),
+        reactionMs
+      });
+
+      lastRenderedPlayerOptionKey = '';
+      onStateUpdated();
+      setTimeout(() => { submittingAnswerLock = false; }, 250);
+    }
+
+    let lastRenderedPlayerOptionKey = '';
+    let lastCelebratedRoundKey = '';
+    let lastUnlockedFlashKey = '';
+    let lastTickSecond = -1;
+
+    function renderPlayerView() {
+      const joinCard = document.getElementById('player-join-card');
+      const arena = document.getElementById('player-arena');
+      const me = myPlayerId ? playersMap[myPlayerId] : null;
+
+      if (!me) {
+        joinCard.classList.remove('hidden');
+        arena.classList.add('hidden');
+        return;
+      }
+
+      joinCard.classList.add('hidden');
+      arena.classList.remove('hidden');
+
+      const leaderboard = getSortedLeaderboard();
+      const myRankIndex = leaderboard.findIndex((p) => p.id === myPlayerId);
+      const myRank = myRankIndex >= 0 ? `#${myRankIndex + 1}` : '#—';
+      const myDisplayScore = getEffectivePlayerScore(me);
+
+      document.getElementById('player-badge-name').textContent = me.name;
+      document.getElementById('player-badge-roll').textContent = me.roll;
+      document.getElementById('player-badge-rank').textContent = myRank;
+      document.getElementById('player-badge-score').textContent = myDisplayScore;
+
+      const lobbyScreen = document.getElementById('player-state-lobby');
+      const questionScreen = document.getElementById('player-state-question');
+      const finishedScreen = document.getElementById('player-state-finished');
+
+      lobbyScreen.classList.toggle('hidden', gameState.status !== 'lobby');
+      questionScreen.classList.toggle('hidden', gameState.status !== 'question');
+      finishedScreen.classList.toggle('hidden', gameState.status !== 'finished');
+
+      if (gameState.status === 'lobby') {
+        const count = Object.keys(playersMap).length;
+        document.getElementById('player-lobby-count').textContent = `${count} participant${count === 1 ? '' : 's'} connected`;
+        lastRenderedPlayerOptionKey = '';
+        return;
+      }
+
+      if (gameState.status === 'finished') {
+        document.getElementById('player-final-rank').textContent = myRank;
+        document.getElementById('player-final-score').textContent = `${me.score || 0} Points`;
+        return;
+      }
+
+      // Active Question Rendering
+      const qIdx = gameState.currentQuestionIndex;
+      const question = gameState.questions[qIdx] || DEFAULT_QUESTIONS[0];
+      const timing = getRoundTiming();
+      const myAnswer = me.answers ? me.answers[qIdx] : null;
+
+      document.getElementById('player-q-number').textContent = `QUESTION ${qIdx + 1} OF ${gameState.questions.length}`;
+      document.getElementById('player-q-category').textContent = question.category || 'ELECTRONICS';
+      document.getElementById('player-q-text').textContent = question.text;
+
+      // Update Circular SVG Countdown Ring
+      const ringEl = document.getElementById('player-timer-ring');
+      const ringSecEl = document.getElementById('player-ring-sec');
+      const ringWrapper = document.getElementById('player-ring-wrapper');
+      const circumference = 169.65;
+      const fraction = Math.max(0, Math.min(1, (TOTAL_QUESTION_MS - timing.elapsedMs) / TOTAL_QUESTION_MS));
+      if (ringEl) {
+        ringEl.style.strokeDashoffset = String(circumference * (1 - fraction));
+        if (timing.phase === 'reading') {
+          ringEl.style.stroke = '#06B6D4';
+        } else if (timing.remainingSec <= 5 && !timing.isRoundOver) {
+          ringEl.style.stroke = '#F43F5E';
+        } else if (timing.remainingSec <= 12 && !timing.isRoundOver) {
+          ringEl.style.stroke = '#F59E0B';
+        } else {
+          ringEl.style.stroke = '#10B981';
+        }
+      }
+      if (ringSecEl) ringSecEl.textContent = timing.remainingSec;
+      if (ringWrapper) {
+        ringWrapper.classList.toggle('urgent-pulse', timing.phase === 'answering' && timing.remainingSec <= 5);
+      }
+
+      if (timing.phase === 'answering' && timing.remainingSec <= 5 && timing.remainingSec > 0 && lastTickSecond !== timing.remainingSec) {
+        lastTickSecond = timing.remainingSec;
+        if (!myAnswer) playSfxTick();
+      }
+
+      const phaseBadge = document.getElementById('player-phase-badge');
+      const phaseText = document.getElementById('player-phase-text');
+      const bonusHint = document.getElementById('player-bonus-hint');
+      const readLock = document.getElementById('player-read-lock');
+      const optionsGrid = document.getElementById('player-options-grid');
+      const lockedBanner = document.getElementById('player-locked-banner');
+      const roundResult = document.getElementById('player-round-result');
+      const unlockFlash = document.getElementById('player-unlock-flash');
+
+      if (timing.phase === 'reading') {
+        phaseText.textContent = 'READ QUESTION';
+        phaseBadge.className = 'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-cyan-500/15 border border-cyan-400/30 text-cyan-300 text-xs font-mono font-bold';
+        bonusHint.textContent = `Options unlock in ${timing.readRemainingSec}s...`;
+        document.getElementById('player-read-countdown').textContent = timing.readRemainingSec;
+
+        readLock.classList.remove('hidden');
+        optionsGrid.classList.add('hidden');
+        optionsGrid.classList.remove('grid');
+        lockedBanner.classList.add('hidden');
+        roundResult.classList.add('hidden');
+        unlockFlash.classList.add('hidden');
+        lastRenderedPlayerOptionKey = '';
+      } else {
+        // Answering (5s - 30s) or Revealed (30s+)
+        readLock.classList.add('hidden');
+        optionsGrid.classList.remove('hidden');
+        optionsGrid.classList.add('grid');
+
+        const flashKey = `${qIdx}_unlocked`;
+        if (timing.phase === 'answering' && lastUnlockedFlashKey !== flashKey) {
+          lastUnlockedFlashKey = flashKey;
+          playSfxUnlock();
+          unlockFlash.classList.remove('hidden');
+          unlockFlash.classList.add('animate-unlock-flash');
+          setTimeout(() => unlockFlash.classList.add('hidden'), 1700);
+        }
+
+        if (timing.isRoundOver) {
+          phaseText.textContent = 'ROUND COMPLETE';
+          phaseBadge.className = 'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-amber-500/15 border border-amber-400/30 text-amber-300 text-xs font-mono font-bold';
+          bonusHint.textContent = 'Check your round points below!';
+        } else if (myAnswer) {
+          phaseText.textContent = 'ANSWER LOCKED';
+          phaseBadge.className = 'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-cyan-500/15 border border-cyan-400/30 text-cyan-300 text-xs font-mono font-bold';
+          bonusHint.textContent = 'Results reveal when 30s timer ends';
+        } else {
+          phaseText.textContent = 'TAP FASTEST!';
+          phaseBadge.className = 'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-emerald-500/15 border border-emerald-400/30 text-emerald-300 text-xs font-mono font-bold';
+          const livePotential = Math.round(1000 * (1 - (timing.elapsedMs - READ_PHASE_MS) / (2 * ANSWER_PHASE_MS)));
+          bonusHint.textContent = `Current speed bonus: ~${Math.max(500, livePotential)} pts`;
+        }
+
+        // Render option buttons ONLY when state key changes (prevents 100ms loop from swallowing taps)
+        const stateKey = `${qIdx}_${timing.isRoundOver ? 'rev' : 'act'}_${myAnswer ? myAnswer.choice : 'none'}`;
+        if (lastRenderedPlayerOptionKey !== stateKey) {
+          lastRenderedPlayerOptionKey = stateKey;
+          optionsGrid.innerHTML = '';
+          const labels = ['A', 'B', 'C', 'D'];
+
+          question.options.forEach((optText, idx) => {
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            const isSelected = myAnswer && Number(myAnswer.choice) === idx;
+            const isCorrectOpt = Number(question.correctIndex) === idx;
+
+            let btnStyle = 'bg-slate-900/90 hover:bg-slate-800/95 border-slate-700/90 text-white';
+            let badgeStyle = 'bg-slate-800 text-cyan-300 border-slate-700';
+            let statusTag = '';
+
+            if (timing.isRoundOver) {
+              if (isCorrectOpt) {
+                btnStyle = 'bg-emerald-500/20 border-emerald-400 text-emerald-100 shadow-lg shadow-emerald-500/15';
+                badgeStyle = 'bg-emerald-500 text-slate-950 border-emerald-400';
+                statusTag = '<span class="text-xs font-mono font-bold text-emerald-300">✓ CORRECT</span>';
+              } else if (isSelected) {
+                btnStyle = 'bg-rose-500/20 border-rose-400 text-rose-100';
+                badgeStyle = 'bg-rose-500 text-white border-rose-400';
+                statusTag = '<span class="text-xs font-mono font-bold text-rose-300">✕ YOUR PICK</span>';
+              } else {
+                btnStyle = 'bg-slate-950/60 border-slate-800/70 text-slate-500 opacity-70';
+              }
+            } else if (myAnswer) {
+              // Neutral locked-in highlight during active 25s (no spoiler colors!)
+              if (isSelected) {
+                btnStyle = 'bg-cyan-500/20 border-cyan-400 text-cyan-100 shadow-lg shadow-cyan-500/20';
+                badgeStyle = 'bg-cyan-400 text-slate-950 border-cyan-300';
+                statusTag = '<span class="text-xs font-mono font-bold text-cyan-300">🔒 LOCKED</span>';
+              } else {
+                btnStyle = 'bg-slate-950/60 border-slate-800/70 text-slate-500 opacity-65';
+              }
+            } else {
+              btnStyle += ' animate-option-unlock active:scale-[0.98]';
+            }
+
+            btn.className = `option-btn w-full p-4 rounded-2xl border-2 flex items-center justify-between gap-3 text-left transition-all ${btnStyle}`;
+            if (!timing.isRoundOver && !myAnswer) {
+              btn.style.animationDelay = `${idx * 45}ms`;
+              btn.addEventListener('pointerdown', (ev) => {
+                ev.preventDefault();
+                submitPlayerChoice(idx);
+              });
+              btn.addEventListener('click', () => submitPlayerChoice(idx));
+            } else {
+              btn.disabled = true;
+            }
+
+            btn.innerHTML = `
+              <div class="flex items-center gap-3.5 min-w-0">
+                <span class="w-9 h-9 rounded-xl border font-mono font-extrabold text-sm flex items-center justify-center shrink-0 ${badgeStyle}">
+                  ${labels[idx]}
+                </span>
+                <span class="font-semibold text-sm sm:text-base leading-snug break-words">${escapeHtml(optText)}</span>
+              </div>
+              ${statusTag}
+            `;
+            optionsGrid.appendChild(btn);
+          });
+        }
+
+        // Neutral Locked Banner vs Round Reveal Card
+        if (!timing.isRoundOver && myAnswer) {
+          lockedBanner.classList.remove('hidden');
+          document.getElementById('player-locked-time').textContent =
+            `Locked in at ${(myAnswer.reactionMs / 1000).toFixed(2)}s • Results reveal when timer ends`;
+          roundResult.classList.add('hidden');
+        } else if (timing.isRoundOver) {
+          lockedBanner.classList.add('hidden');
+          roundResult.classList.remove('hidden');
+          const resIcon = document.getElementById('player-result-icon');
+          const resTitle = document.getElementById('player-result-title');
+          const resDetail = document.getElementById('player-result-detail');
+
+          const roundKey = `${qIdx}_revealed`;
+          if (myAnswer && myAnswer.isCorrect) {
+            roundResult.className = 'rounded-2xl p-5 border border-emerald-400/45 bg-emerald-500/15 text-center animate-slide-up';
+            resIcon.textContent = '⚡';
+            resTitle.textContent = 'Spot On!';
+            resTitle.className = 'text-xl font-extrabold text-emerald-300';
+            resDetail.textContent = `+${myAnswer.points} pts • Reaction: ${(myAnswer.reactionMs / 1000).toFixed(2)}s`;
+            if (lastCelebratedRoundKey !== roundKey) {
+              lastCelebratedRoundKey = roundKey;
+              playSfxCorrect();
+              if (typeof confetti === 'function') {
+                confetti({ particleCount: 45, spread: 60, origin: { y: 0.7 } });
+              }
+            }
+          } else if (myAnswer) {
+            roundResult.className = 'rounded-2xl p-5 border border-rose-400/45 bg-rose-500/15 text-center animate-slide-up';
+            resIcon.textContent = '❌';
+            resTitle.textContent = 'Incorrect!';
+            resTitle.className = 'text-xl font-extrabold text-rose-300';
+            resDetail.textContent = `0 pts • Correct option was ${['A', 'B', 'C', 'D'][question.correctIndex]}`;
+            if (lastCelebratedRoundKey !== roundKey) {
+              lastCelebratedRoundKey = roundKey;
+              playSfxWrong();
+            }
+          } else {
+            roundResult.className = 'rounded-2xl p-5 border border-amber-400/45 bg-amber-500/15 text-center animate-slide-up';
+            resIcon.textContent = '⏱️';
+            resTitle.textContent = "Time's Up!";
+            resTitle.className = 'text-xl font-extrabold text-amber-300';
+            resDetail.textContent = `0 pts • Correct option was ${['A', 'B', 'C', 'D'][question.correctIndex]}`;
+            if (lastCelebratedRoundKey !== roundKey) {
+              lastCelebratedRoundKey = roundKey;
+              playSfxWrong();
+            }
+          }
+        } else {
+          lockedBanner.classList.add('hidden');
+          roundResult.classList.add('hidden');
+        }
+      }
+    }
+
+    // -------------------------------------------------------------------------
+    // 9. MONITOR (PROJECTOR) & HOST (ADMIN) RENDERING & CONTROLS
+    // -------------------------------------------------------------------------
+    let lastMonitorConfetti = false;
+
+    function renderMonitorView() {
+      const lobbyEl = document.getElementById('monitor-lobby');
+      const activeEl = document.getElementById('monitor-active');
+      const podiumEl = document.getElementById('monitor-podium');
+
+      lobbyEl.classList.toggle('hidden', gameState.status !== 'lobby');
+      activeEl.classList.toggle('hidden', gameState.status !== 'question');
+      activeEl.classList.toggle('grid', gameState.status === 'question');
+      podiumEl.classList.toggle('hidden', gameState.status !== 'finished');
+
+      const leaderboard = getSortedLeaderboard();
+
+      if (gameState.status === 'lobby') {
+        ensureMonitorQRCode();
+        document.getElementById('monitor-player-count').textContent = leaderboard.length;
+        const grid = document.getElementById('monitor-player-grid');
+        if (leaderboard.length === 0) {
+          grid.innerHTML = `<div class="col-span-full text-center py-12 text-slate-500 font-mono text-sm">Waiting for students to scan the QR code...</div>`;
+        } else {
+          grid.innerHTML = leaderboard.map((p) => `
+            <div class="p-3 rounded-xl bg-slate-900/90 border border-cyan-500/25 flex items-center gap-2.5 animate-slide-up">
+              <span class="w-2.5 h-2.5 rounded-full bg-emerald-400 shrink-0"></span>
+              <div class="min-w-0">
+                <p class="font-bold text-white text-sm truncate">${escapeHtml(p.name)}</p>
+                <p class="text-[11px] font-mono text-slate-400 truncate">${escapeHtml(p.roll)}</p>
+              </div>
+            </div>
+          `).join('');
+        }
+        return;
+      }
+
+      if (gameState.status === 'question') {
+        const qIdx = gameState.currentQuestionIndex;
+        const question = gameState.questions[qIdx] || DEFAULT_QUESTIONS[0];
+        const timing = getRoundTiming();
+
+        document.getElementById('monitor-q-badge').textContent = `QUESTION ${qIdx + 1} / ${gameState.questions.length}`;
+        document.getElementById('monitor-q-category').textContent = question.category || 'ELECTRONICS';
+        document.getElementById('monitor-q-text').textContent = question.text;
+
+        const answeredCount = Object.values(playersMap).filter((p) => p.answers && p.answers[qIdx]).length;
+        document.getElementById('monitor-answered-pill').textContent = `${answeredCount} / ${leaderboard.length} Answered`;
+
+        // Circular Ring on Monitor
+        const ringEl = document.getElementById('monitor-timer-ring');
+        const timerPill = document.getElementById('monitor-timer-pill');
+        const circumference = 213.63;
+        const fraction = Math.max(0, Math.min(1, (TOTAL_QUESTION_MS - timing.elapsedMs) / TOTAL_QUESTION_MS));
+        if (ringEl) {
+          ringEl.style.strokeDashoffset = String(circumference * (1 - fraction));
+          ringEl.style.stroke = timing.phase === 'reading' ? '#06B6D4' : (timing.remainingSec <= 5 && !timing.isRoundOver ? '#F43F5E' : '#10B981');
+        }
+        if (timerPill) timerPill.textContent = timing.remainingSec;
+
+        const readNotice = document.getElementById('monitor-read-notice');
+        const optGrid = document.getElementById('monitor-options-grid');
+        const fastestBanner = document.getElementById('monitor-fastest-banner');
+
+        if (timing.phase === 'reading') {
+          readNotice.classList.remove('hidden');
+          document.getElementById('monitor-read-sec').textContent = timing.readRemainingSec;
+          optGrid.classList.add('hidden');
+          optGrid.classList.remove('grid');
+          fastestBanner.classList.add('hidden');
+        } else {
+          readNotice.classList.add('hidden');
+          optGrid.classList.remove('hidden');
+          optGrid.classList.add('grid');
+          const labels = ['A', 'B', 'C', 'D'];
+          optGrid.innerHTML = question.options.map((opt, idx) => {
+            const isCorrect = timing.isRoundOver && Number(question.correctIndex) === idx;
+            const style = isCorrect
+              ? 'bg-emerald-500/25 border-emerald-400 text-white shadow-lg shadow-emerald-500/20'
+              : 'bg-slate-900/90 border-slate-700/80 text-slate-200';
+            const badge = isCorrect ? 'bg-emerald-400 text-slate-950' : 'bg-slate-800 text-cyan-300';
+            return `
+              <div class="p-4 rounded-2xl border-2 flex items-center gap-3 ${style}">
+                <span class="w-9 h-9 rounded-xl font-mono font-black text-sm flex items-center justify-center shrink-0 ${badge}">${labels[idx]}</span>
+                <span class="font-bold text-base leading-snug">${escapeHtml(opt)}</span>
+              </div>
+            `;
+          }).join('');
+
+          if (timing.isRoundOver) {
+            const fastestCorrect = Object.values(playersMap)
+              .filter((p) => p.answers && p.answers[qIdx] && p.answers[qIdx].isCorrect)
+              .sort((a, b) => a.answers[qIdx].reactionMs - b.answers[qIdx].reactionMs)[0];
+
+            fastestBanner.classList.remove('hidden');
+            if (fastestCorrect) {
+              const ans = fastestCorrect.answers[qIdx];
+              document.getElementById('monitor-fastest-name').textContent = `${fastestCorrect.name} (${fastestCorrect.roll})`;
+              document.getElementById('monitor-fastest-time').textContent = `${(ans.reactionMs / 1000).toFixed(2)}s`;
+              document.getElementById('monitor-fastest-pts').textContent = `+${ans.points} pts`;
+            } else {
+              document.getElementById('monitor-fastest-name').textContent = 'No correct answers this round';
+              document.getElementById('monitor-fastest-time').textContent = '—';
+              document.getElementById('monitor-fastest-pts').textContent = '0 pts';
+            }
+          } else {
+            fastestBanner.classList.add('hidden');
+          }
+        }
+
+        // Top 10 Leaderboard List
+        const lbList = document.getElementById('monitor-leaderboard-list');
+        lbList.innerHTML = leaderboard.slice(0, 10).map((p, idx) => {
+          const rankColors = ['text-amber-400', 'text-slate-300', 'text-amber-600'];
+          return `
+            <div class="p-3 rounded-xl bg-slate-900/90 border border-slate-800 flex items-center justify-between gap-3">
+              <div class="flex items-center gap-3 min-w-0">
+                <span class="w-7 font-mono font-black text-base ${rankColors[idx] || 'text-slate-500'}">#${idx + 1}</span>
+                <div class="min-w-0">
+                  <p class="font-bold text-white text-sm truncate">${escapeHtml(p.name)}</p>
+                  <p class="text-[11px] font-mono text-slate-400 truncate">${escapeHtml(p.roll)}</p>
+                </div>
+              </div>
+              <span class="font-mono font-extrabold text-cyan-400 text-base shrink-0">${p.displayScore}</span>
+            </div>
+          `;
+        }).join('') || `<p class="text-center text-slate-500 text-sm py-8 font-mono">No participants yet</p>`;
+        return;
+      }
+
+      if (gameState.status === 'finished') {
+        if (!lastMonitorConfetti && typeof confetti === 'function') {
+          lastMonitorConfetti = true;
+          confetti({ particleCount: 120, spread: 90, origin: { y: 0.6 } });
+        }
+        const top3 = [leaderboard[1], leaderboard[0], leaderboard[2]]; // 2nd, 1st, 3rd visual podium
+        const heights = ['h-44 border-slate-400/50', 'h-56 border-amber-400/70 bg-amber-500/10', 'h-36 border-amber-700/50'];
+        const medals = ['🥈 2nd Place', '🥇 Champion', '🥉 3rd Place'];
+
+        document.getElementById('monitor-podium-cards').innerHTML = top3.map((p, i) => {
+          if (!p) return `<div class="p-6 rounded-2xl border border-slate-800 bg-slate-900/50 ${heights[i]} flex items-center justify-center text-slate-600 font-mono text-xs">—</div>`;
+          return `
+            <div class="p-6 rounded-3xl border-2 bg-slate-900/90 ${heights[i]} flex flex-col justify-between shadow-2xl">
+              <span class="text-xs font-mono font-bold uppercase tracking-wider text-amber-300">${medals[i]}</span>
+              <div>
+                <p class="text-xl font-black text-white truncate">${escapeHtml(p.name)}</p>
+                <p class="text-xs font-mono text-slate-400 truncate">${escapeHtml(p.roll)}</p>
+              </div>
+              <p class="text-2xl font-mono font-black text-emerald-400">${p.score || 0} pts</p>
+            </div>
+          `;
+        }).join('');
+
+        document.getElementById('monitor-runnerups').innerHTML = leaderboard.slice(3, 10).map((p, idx) => `
+          <div class="px-4 py-2.5 rounded-xl bg-slate-900/80 border border-slate-800 flex items-center justify-between text-sm">
+            <span class="font-mono text-slate-400">#${idx + 4} <strong class="text-white ml-2">${escapeHtml(p.name)}</strong> <span class="text-xs text-slate-500">(${escapeHtml(p.roll)})</span></span>
+            <span class="font-mono font-bold text-cyan-400">${p.score || 0} pts</span>
+          </div>
+        `).join('');
+      }
+    }
+
+    // Custom Organizer PIN Gate
+    function refreshAdminPinGateUI() {
+      const gate = document.getElementById('admin-pin-gate');
+      const dash = document.getElementById('admin-dashboard');
+      if (!gate || !dash) return;
+
+      if (isAdminUnlocked) {
+        gate.classList.add('hidden');
+        dash.classList.remove('hidden');
+        renderAdminDashboard();
+        return;
+      }
+
+      gate.classList.remove('hidden');
+      dash.classList.add('hidden');
+      const savedPin = localStorage.getItem(STORAGE_KEY_ADMIN_PIN);
+      const titleEl = document.getElementById('admin-gate-title');
+      const subEl = document.getElementById('admin-gate-subtitle');
+      const btnEl = document.getElementById('admin-pin-submit-btn');
+
+      if (savedPin) {
+        titleEl.textContent = 'Organizer Host Station';
+        subEl.textContent = 'Enter your private organizer PIN to access live stage controls.';
+        btnEl.textContent = 'UNLOCK HOST CONTROLS';
+      } else {
+        titleEl.textContent = 'Create Private Host PIN';
+        subEl.textContent = 'Set a custom organizer PIN (min 4 characters) to protect this control panel.';
+        btnEl.textContent = 'SET PIN & UNLOCK HOST';
+      }
+    }
+
+    document.getElementById('admin-pin-form')?.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const input = document.getElementById('admin-pin-input');
+      const val = (input.value || '').trim();
+      if (val.length < 4) {
+        showToast('PIN must be at least 4 characters.', 'warn');
+        return;
+      }
+      const savedPin = localStorage.getItem(STORAGE_KEY_ADMIN_PIN);
+      if (!savedPin) {
+        localStorage.setItem(STORAGE_KEY_ADMIN_PIN, val);
+        isAdminUnlocked = true;
+        showToast('Private Host PIN set & unlocked!', 'success');
+      } else if (val === savedPin) {
+        isAdminUnlocked = true;
+        showToast('Host Station unlocked.', 'success');
+      } else {
+        showToast('Incorrect Host PIN.', 'error');
+        input.value = '';
+        return;
+      }
+      input.value = '';
+      refreshAdminPinGateUI();
+    });
+
+    function renderAdminDashboard() {
+      if (!isAdminUnlocked) return;
+      const playerCount = Object.keys(playersMap).length;
+      const qCount = gameState.questions.length;
+      const statusText = gameState.status === 'question'
+        ? `ACTIVE Q${gameState.currentQuestionIndex + 1}/${qCount}`
+        : gameState.status.toUpperCase();
+
+      document.getElementById('admin-status-summary').textContent =
+        `Status: ${statusText} • ${playerCount} Players Joined • ${qCount} Questions Loaded`;
+      document.getElementById('deck-count').textContent = qCount;
+
+      const listEl = document.getElementById('admin-question-list');
+      listEl.innerHTML = gameState.questions.map((q, idx) => `
+        <div class="p-4 rounded-xl bg-slate-900/90 border ${gameState.status === 'question' && gameState.currentQuestionIndex === idx ? 'border-cyan-400' : 'border-slate-800'} flex items-start justify-between gap-3">
+          <div class="min-w-0">
+            <div class="flex items-center gap-2 mb-1">
+              <span class="text-xs font-mono font-bold text-cyan-400">Q${idx + 1}</span>
+              <span class="text-[11px] font-mono text-emerald-400 uppercase">${escapeHtml(q.category)}</span>
+            </div>
+            <p class="text-sm font-semibold text-white mb-1.5">${escapeHtml(q.text)}</p>
+            <p class="text-xs font-mono text-slate-400">Correct: <span class="text-emerald-300">${['A', 'B', 'C', 'D'][q.correctIndex]} — ${escapeHtml(q.options[q.correctIndex])}</span></p>
+          </div>
+          <div class="flex items-center gap-1.5 shrink-0">
+            <button onclick="hostStartQuestion(${idx})" class="px-2.5 py-1.5 rounded-lg bg-cyan-500/20 hover:bg-cyan-500/30 text-cyan-300 text-xs font-mono font-bold">
+              Launch
+            </button>
+            <button onclick="deleteQuestion(${idx})" class="px-2.5 py-1.5 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 text-xs font-mono">
+              ✕
+            </button>
+          </div>
+        </div>
+      `).join('');
+    }
+
+    window.hostStartQuestion = function (index) {
+      if (!gameState.questions[index]) {
+        showToast('No question at that index.', 'warn');
+        return;
+      }
+      gameState.status = 'question';
+      gameState.currentQuestionIndex = index;
+      gameState.questionStartTime = Date.now();
+      gameState.forcedEndAt = null;
+      lastMonitorConfetti = false;
+      broadcastFullStateFromHost();
+      showToast(`Launched Question ${index + 1}!`, 'success');
+    };
+
+    window.hostNextQuestion = function () {
+      const nextIdx = gameState.status === 'lobby' ? 0 : gameState.currentQuestionIndex + 1;
+      if (nextIdx >= gameState.questions.length) {
+        hostFinishQuiz();
+        return;
+      }
+      hostStartQuestion(nextIdx);
+    };
+
+    window.hostForceEndRound = function () {
+      if (gameState.status !== 'question') return;
+      gameState.forcedEndAt = Date.now();
+      broadcastFullStateFromHost();
+      showToast('Round ended early — results revealed!', 'info');
+    };
+
+    window.hostFinishQuiz = function () {
+      gameState.status = 'finished';
+      gameState.forcedEndAt = null;
+      broadcastFullStateFromHost();
+      showToast('Final Podium displayed!', 'success');
+    };
+
+    window.resetEntireQuiz = function () {
+      gameState.status = 'lobby';
+      gameState.currentQuestionIndex = 0;
+      gameState.questionStartTime = null;
+      gameState.forcedEndAt = null;
+      playersMap = {};
+      lastMonitorConfetti = false;
+      if (socket && socket.connected) {
+        socket.emit('host_reset', gameState);
+      }
+      broadcastFullStateFromHost();
+      showToast('Quiz reset to Lobby.', 'warn');
+    };
+
+    window.simulateBots = function () {
+      const sampleBots = [
+        { id: 'bot_1', name: 'Ananya Verma', roll: '23EC014' },
+        { id: 'bot_2', name: 'Rohan Kulkarni', roll: '22EC089' },
+        { id: 'bot_3', name: 'Karthik Nair', roll: '24EC031' },
+        { id: 'bot_4', name: 'Sneha Reddy', roll: '23EC055' },
+        { id: 'bot_5', name: 'Vikram Aditya', roll: '22EC102' }
+      ];
+      sampleBots.forEach((b) => {
+        if (!playersMap[b.id]) {
+          playersMap[b.id] = { ...b, score: 0, answers: {} };
+        }
+        if (socket && socket.connected) {
+          socket.emit('join_player', playersMap[b.id]);
+        }
+      });
+      broadcastFullStateFromHost();
+      showToast('5 simulated contenders joined!', 'success');
+    };
+
+    document.getElementById('add-question-form')?.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const category = document.getElementById('new-q-category').value.trim();
+      const text = document.getElementById('new-q-text').value.trim();
+      const options = [
+        document.getElementById('new-q-opt0').value.trim(),
+        document.getElementById('new-q-opt1').value.trim(),
+        document.getElementById('new-q-opt2').value.trim(),
+        document.getElementById('new-q-opt3').value.trim()
+      ];
+      const correctIndex = Number(document.getElementById('new-q-correct').value);
+      gameState.questions.push({ category, text, options, correctIndex });
+      e.target.reset();
+      broadcastFullStateFromHost();
+      showToast('Question added to deck!', 'success');
+    });
+
+    window.deleteQuestion = function (idx) {
+      if (gameState.questions.length <= 1) {
+        showToast('Keep at least 1 question in the deck.', 'warn');
+        return;
+      }
+      gameState.questions.splice(idx, 1);
+      if (gameState.currentQuestionIndex >= gameState.questions.length) {
+        gameState.currentQuestionIndex = 0;
+      }
+      broadcastFullStateFromHost();
+      showToast('Question removed.', 'info');
+    };
+
+    window.restoreDefaultQuestions = function () {
+      gameState.questions = [...DEFAULT_QUESTIONS];
+      broadcastFullStateFromHost();
+      showToast('Restored default 10 Electronics questions.', 'success');
+    };
+
+    function escapeHtml(str) {
+      return String(str ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
+
+    function onStateUpdated() {
+      // Auto-answer for simulated bots during answering phase
+      if (currentRole === 'admin' && gameState.status === 'question') {
+        const timing = getRoundTiming();
+        const qIdx = gameState.currentQuestionIndex;
+        const question = gameState.questions[qIdx];
+        if (timing.phase === 'answering' && question) {
+          let updated = false;
+          Object.values(playersMap).forEach((p) => {
+            if (p.id.startsWith('bot_') && (!p.answers || !p.answers[qIdx])) {
+              const botDelay = (parseInt(p.id.slice(-1), 10) || 2) * 1800;
+              if (timing.elapsedMs - READ_PHASE_MS >= botDelay) {
+                const isRight = Math.random() > 0.35;
+                const choice = isRight ? question.correctIndex : (question.correctIndex + 1) % 4;
+                const pts = isRight ? Math.round(1000 * (1 - botDelay / (2 * ANSWER_PHASE_MS))) : 0;
+                if (!p.answers) p.answers = {};
+                p.answers[qIdx] = { choice, reactionMs: botDelay, points: pts, isCorrect: isRight };
+                p.score = Object.values(p.answers).reduce((s, a) => s + (a.points || 0), 0);
+                updated = true;
+              }
+            }
+          });
+          if (updated) {
+            broadcastFullStateFromHost();
+            return;
+          }
+        }
+      }
+
+      if (currentRole === 'player') renderPlayerView();
+      if (currentRole === 'monitor') renderMonitorView();
+      if (currentRole === 'admin') renderAdminDashboard();
+    }
+
+    // -------------------------------------------------------------------------
+    // 10. BOOTSTRAP ON LOAD
+    // -------------------------------------------------------------------------
+    window.addEventListener('DOMContentLoaded', () => {
+      updateSoundToggleUI();
+      const params = new URLSearchParams(window.location.search);
+      const requestedRole = (params.get('role') || params.get('view') || '').toLowerCase();
+
+      // Strictly separate Student, Monitor, and Host routes:
+      // - Default URL (or ?room=XXXXX from QR scan) -> Student Player ONLY (no switcher tabs)
+      // - ?role=monitor -> Auditorium Projector View ONLY
+      // - ?role=host (or ?role=admin) -> Organizer Control Panel ONLY (protected by custom PIN)
+      if (requestedRole === 'host' || requestedRole === 'admin') {
+        isStudentLockedDevice = false;
+        switchRole('admin');
+      } else if (requestedRole === 'monitor') {
+        isStudentLockedDevice = false;
+        switchRole('monitor');
+      } else {
+        isStudentLockedDevice = true;
+        switchRole('player');
+      }
+
+      setInterval(() => {
+        if (gameState.status === 'question') {
+          onStateUpdated();
+        }
+      }, 100);
+
+      initBackend();
+    });
+  </script>
+</body>
+</html>
